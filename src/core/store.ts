@@ -113,7 +113,7 @@ export class Store {
     this.fixActiveLevel(); this.emit('scene'); this.persist();
   }
   /** Arquivo de projeto completo (formato interno, sem perdas). */
-  toProject() { return { format: 'forma-project', version: 3, scene: this.scene }; }
+  toProject() { return { format: 'lume-project', version: 3, scene: this.scene }; }
   private fixActiveLevel() { if (!this.scene.levels.some(l => l.id === this.activeLevel)) this.activeLevel = this.scene.levels[0].id; }
 
   private snapshot() { return JSON.stringify(this.scene); }
@@ -128,9 +128,9 @@ export class Store {
   }
 
   // ---- persistência local ----
-  persistKey = 'forma-studio:scene';
+  persistKey = 'lume-studio:scene';
   persist() { try { localStorage.setItem(this.persistKey, JSON.stringify(this.scene)); } catch { /* sem storage */ } }
   restoreLocal() {
-    try { const s = localStorage.getItem(this.persistKey); if (s) { const sc = JSON.parse(s); if (Array.isArray(sc.shapes)) { this.scene = normalizeScene(sc); this.fixActiveLevel(); } } } catch { /* ignore */ }
+    try { const s = localStorage.getItem(this.persistKey) ?? localStorage.getItem('forma-studio:scene'); /* nome antigo */ if (s) { const sc = JSON.parse(s); if (Array.isArray(sc.shapes)) { this.scene = normalizeScene(sc); this.fixActiveLevel(); } } } catch { /* ignore */ }
   }
 }

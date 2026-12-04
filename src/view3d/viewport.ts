@@ -125,7 +125,7 @@ export class Viewport3D {
     const g = this.content.clone(true);
     g.traverse(o => { o.children.filter(c => c.name === '__edges').forEach(c => o.remove(c)); });
     g.children.forEach(m => { const mat = ((m as THREE.Mesh).material as THREE.MeshStandardMaterial).clone(); mat.emissive.set(0); (m as THREE.Mesh).material = mat; (mat as THREE.MeshStandardMaterial).bumpMap = null; });
-    g.name = 'FormaScene';
+    g.name = 'LumeScene';
     return g;
   }
   exportGLB(): Promise<ArrayBuffer> {

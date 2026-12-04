@@ -6,7 +6,7 @@ import { Store } from './store';
 export function parseProject(json: unknown): Scene {
   const o = json as Record<string, unknown>;
   if (!o || typeof o !== 'object') throw new Error('arquivo inválido');
-  if (o.format === 'forma-project' && o.scene) return normalizeScene(o.scene as Scene);
+  if ((o.format === 'lume-project' || o.format === 'forma-project') && o.scene) /* aceita também o nome antigo */ return normalizeScene(o.scene as Scene);
   if (Array.isArray(o.shapes) && o.shapes.every(s => typeof s === 'object' && s && 'shape' in s)) {
     // formato de troca: recria as formas com comandos (valida tudo)
     const st = new Store();

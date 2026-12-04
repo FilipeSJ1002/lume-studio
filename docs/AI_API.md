@@ -1,12 +1,12 @@
-# Forma: API para IAs
+# Lume Studio: API para IAs
 
 Toda alteração na cena é um **comando JSON**. A interface usa exatamente os mesmos comandos,
 então o que um humano faz com o mouse uma IA consegue fazer por texto, e vice-versa.
 
 ## Como chamar
-- No navegador: `window.Forma.run([...comandos])`. É **atômico**: se um comando falhar, nada muda e o erro explica o motivo.
+- No navegador: `window.Lume.run([...comandos])`. É **atômico**: se um comando falhar, nada muda e o erro explica o motivo.
 - Pela interface: botão **IA**, colar a lista e clicar em **Executar**.
-- Descoberta: `Forma.help()` devolve a especificação completa.
+- Descoberta: `Lume.help()` devolve a especificação completa.
 
 ## Sistema de coordenadas
 - Unidade: **metros**. Vista de cima: `x` para a direita, `y` para baixo.
@@ -46,10 +46,10 @@ então o que um humano faz com o mouse uma IA consegue fazer por texto, e vice-v
 ```
 
 ## Ler e exportar
-- `Forma.getScene()`: cena inteira em JSON, com coordenadas do mundo.
-- `Forma.loadScene(json)`: carrega uma cena nesse mesmo formato.
-- `Forma.exportGLB()` e `Forma.exportOBJ()`: modelos para Unity, Godot e Unreal.
-- `Forma.snapshot3D()`: imagem PNG da vista 3D, para a IA conferir o resultado.
+- `Lume.getScene()`: cena inteira em JSON, com coordenadas do mundo.
+- `Lume.loadScene(json)`: carrega uma cena nesse mesmo formato.
+- `Lume.exportGLB()` e `Lume.exportOBJ()`: modelos para Unity, Godot e Unreal.
+- `Lume.snapshot3D()`: imagem PNG da vista 3D, para a IA conferir o resultado.
 
 ## Próximo passo
 Servidor **MCP** que expõe esses comandos como ferramentas para Claude, ChatGPT e outros agentes.

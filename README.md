@@ -1,4 +1,4 @@
-# Forma Studio
+# Lume Studio
 
 Modelagem 3D **simples**, feita para criar mapas de jogos. Você desenha à mão, o sistema corrige as retas,
 e cada forma vira geometria 3D que dá para editar. Feito para ser usado por **pessoas e por IAs**.
@@ -23,9 +23,9 @@ npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 - **Vistas**: 2D, Dividido e 3D (teclas 1, 2 e 3).
 - **Andares**: vários níveis com altura de piso, ocultar/travar, mover seleção entre andares (PageUp/PageDown).
 - **Materiais procedurais**: concreto, tijolo, pedra, madeira, cerâmica, metal e terreno, com variação de pigmento por peça e desgaste/sujeira. Texturas sem emenda, em escala real.
-- **Projetos**: salvar/abrir (`.forma.json`), arrastar arquivo para a janela.
+- **Projetos**: salvar/abrir (`.lume.json`), arrastar arquivo para a janela.
 - **Exportação**: glTF (.glb, com texturas), OBJ e projeto.
-- **Servidor MCP**: IAs modelam direto no Forma ([docs/MCP.md](docs/MCP.md)).
+- **Servidor MCP**: IAs modelam direto no Lume Studio ([docs/MCP.md](docs/MCP.md)).
 - **API para IA**: veja [docs/AI_API.md](docs/AI_API.md).
 
 ## Arquitetura
@@ -34,7 +34,7 @@ src/
   core/      # lógica pura (sem tela): geometria, reconhecimento, cena, comandos, histórico
   editor/    # editor 2D de planta (canvas)
   view3d/    # vista 3D (Three.js) e conversão forma → malha
-  api/       # window.Forma: API para IAs e automação
+  api/       # window.Lume: API para IAs e automação
 mcp/         # servidor MCP (Node) usando o mesmo núcleo
   ui/        # barras, painel de propriedades, estilos
 tests/       # testes do núcleo (vitest)

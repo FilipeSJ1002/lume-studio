@@ -226,4 +226,4 @@ export function exportShape(s: Shape) {
     ...(curves.length ? { curves } : {}),
   };
 }
-export const exportScene = (scene: Scene) => ({ format: 'forma-scene', version: 3, units: 'metros', levels: scene.levels, shapes: scene.shapes.map(exportShape) });
+export const exportScene = (scene: Scene) => ({ format: 'lume-scene', version: 3, units: 'metros', levels: scene.levels, shapes: scene.shapes.map(exportShape) });

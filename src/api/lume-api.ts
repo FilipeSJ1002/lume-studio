@@ -1,5 +1,5 @@
 /**
- * API pública para IAs e automação. Exposta em window.Forma.
+ * API pública para IAs e automação. Exposta em window.Lume.
  * Tudo passa pelo mesmo sistema de comandos que a interface usa.
  */
 import type { Store } from '../core/store';
@@ -8,9 +8,9 @@ import type { Viewport3D } from '../view3d/viewport';
 import { parseProject, summarize } from '../core/project';
 
 export const API_SPEC = {
-  name: 'Forma', version: '0.2',
+  name: 'Lume Studio', version: '0.3',
   units: 'metros. Plano: x para a direita, y para baixo (vista de cima). Altura 3D = height, base = elevation.',
-  entry: 'window.Forma.run([...comandos])  — atômico: se um comando falhar, nada muda.',
+  entry: 'window.Lume.run([...comandos])  — atômico: se um comando falhar, nada muda.',
   commands: {
     rect: { x: 'number', y: 'number', w: 'number', h: 'number', '...estilo': '' },
     wall: { points: '[[x,y],...]', closed: 'bool (true = cômodo fechado)', '...estilo': '' },

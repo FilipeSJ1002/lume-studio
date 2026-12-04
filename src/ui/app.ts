@@ -8,7 +8,7 @@ import { textureFor } from '../view3d/materials';
 import { PlanEditor, type Tool } from '../editor/plan-editor';
 import { Viewport3D } from '../view3d/viewport';
 import { Editor3D } from '../view3d/editor3d';
-import { API_SPEC, createApi } from '../api/forma-api';
+import { API_SPEC, createApi } from '../api/lume-api';
 import { parseProject } from '../core/project';
 import { connectInfo, connectSelected, deleteSelection, duplicateSelection } from '../editor/selection-ops';
 
@@ -30,7 +30,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 export function mountApp(root: HTMLElement, store: Store) {
   root.innerHTML = `
   <header>
-    <div class="logo">FORMA<b>.</b> STUDIO</div>
+    <div class="logo">LUME<b>.</b> STUDIO</div>
     <button id="undo" title="Desfazer (Ctrl+Z)">${icons.undo}</button>
     <button id="redo" title="Refazer (Ctrl+Shift+Z)">${icons.redo}</button>
     <div class="sep"></div>
@@ -62,14 +62,14 @@ export function mountApp(root: HTMLElement, store: Store) {
     <span><span class="k">Scroll</span> zoom · <span class="k">Espaço</span> arrastar · <span class="k">Del</span> apagar · <span class="k">Ctrl+clique</span> somar · <span class="k">Ctrl+A</span> tudo · <span class="k">Ctrl+D</span> duplicar</span></footer>
   <div class="pop" id="ai">
     <h3 style="color:var(--accent)">Comandos (humanos e IA)</h3>
-    <p>Lista de comandos JSON. Uma IA também pode usar <code>window.Forma</code> (veja <code>Forma.help()</code>).</p>
+    <p>Lista de comandos JSON. Uma IA também pode usar <code>window.Lume</code> (veja <code>Lume.help()</code>).</p>
     <textarea id="aiText" spellcheck="false"></textarea>
     <div class="btns"><button id="aiScene">Ver cena</button><button id="aiHelp">Referência</button><button id="aiRun" class="primary">Executar</button></div>
   </div>
   <div class="pop" id="exp">
     <button data-exp="glb">glTF binário <small>.glb</small></button>
     <button data-exp="obj">OBJ <small>.obj</small></button>
-    <button data-exp="json">Projeto Forma <small>.forma.json</small></button>
+    <button data-exp="json">Projeto Lume <small>.lume.json</small></button>
     <button data-exp="copy">Copiar JSON da cena</button>
   </div>
   <div id="toast"></div>`;
@@ -84,7 +84,7 @@ export function mountApp(root: HTMLElement, store: Store) {
   const ed3d = new Editor3D(view3d, store, () => plan.tool, toast);
   plan.onToast = toast;
   plan.onCursor = p => ($('stPos').textContent = `x ${p.x.toFixed(2)}  y ${p.y.toFixed(2)}`);
-  (window as unknown as { Forma: unknown }).Forma = createApi(store, view3d);
+  (window as unknown as { Lume: unknown }).Lume = createApi(store, view3d);
 
   // ----- ferramentas e vista -----
   const setTool = (t: Tool) => {
@@ -98,7 +98,7 @@ export function mountApp(root: HTMLElement, store: Store) {
   const setView = (m: ViewMode) => {
     $('views').className = m === 'split' ? 'split' : m === '2d' ? 'only2d' : 'only3d';
     document.querySelectorAll<HTMLElement>('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === m));
-    try { localStorage.setItem('forma-studio:view', m); } catch { /* */ }
+    try { localStorage.setItem('lume-studio:view', m); } catch { /* */ }
   };
   document.querySelectorAll<HTMLElement>('#viewSeg button').forEach(b => (b.onclick = () => setView(b.dataset.v as ViewMode)));
   $('bFit').onclick = () => { plan.fit(); view3d.fit(); };
@@ -140,9 +140,9 @@ export function mountApp(root: HTMLElement, store: Store) {
     $('exp').classList.remove('open');
     try {
       const k = b.dataset.exp;
-      if (k === 'glb') { download(await view3d.exportGLB(), 'forma-cena.glb', 'model/gltf-binary'); toast('GLB exportado'); }
-      if (k === 'obj') { download(view3d.exportOBJ(), 'forma-cena.obj', 'text/plain'); toast('OBJ exportado'); }
-      if (k === 'json') { download(JSON.stringify(store.toProject()), 'projeto.forma.json', 'application/json'); toast('Projeto salvo'); }
+      if (k === 'glb') { download(await view3d.exportGLB(), 'lume-cena.glb', 'model/gltf-binary'); toast('GLB exportado'); }
+      if (k === 'obj') { download(view3d.exportOBJ(), 'lume-cena.obj', 'text/plain'); toast('OBJ exportado'); }
+      if (k === 'json') { download(JSON.stringify(store.toProject()), 'projeto.lume.json', 'application/json'); toast('Projeto salvo'); }
       if (k === 'copy') { await navigator.clipboard.writeText(JSON.stringify(store.toJSON(), null, 2)); toast('JSON copiado'); }
     } catch (e) { toast('Falhou: ' + (e as Error).message); }
   }));
@@ -346,7 +346,7 @@ export function mountApp(root: HTMLElement, store: Store) {
   });
 
   let initialView: ViewMode = 'split';
-  try { initialView = (localStorage.getItem('forma-studio:view') as ViewMode) || 'split'; } catch { /* */ }
+  try { initialView = (localStorage.getItem('lume-studio:view') as ViewMode) || 'split'; } catch { /* */ }
   setTool('pencil'); setView(initialView); syncTop(); renderProps(); renderLevels();
   return { plan, view3d, toast };
 }

@@ -41,3 +41,10 @@ describe('cor padrão por material', () => {
     expect(st.find(b)!.color).toBe('#112233');
   });
 });
+
+describe('compatibilidade com o nome antigo', () => {
+  it('abre projetos salvos como forma-project', () => {
+    const st = new Store(); st.exec({ cmd: 'rect', x: 0, y: 0, w: 1, h: 1 });
+    expect(parseProject({ format: 'forma-project', version: 3, scene: st.scene }).shapes).toHaveLength(1);
+  });
+});

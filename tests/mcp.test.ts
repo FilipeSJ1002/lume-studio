@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { parseProject } from '../src/core/project';
 
-const dir = mkdtempSync(join(tmpdir(), 'forma-mcp-'));
-const file = join(dir, 'teste.forma.json');
+const dir = mkdtempSync(join(tmpdir(), 'lume-mcp-'));
+const file = join(dir, 'teste.lume.json');
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 type R = { content: { type: string; text: string }[]; isError?: boolean };
@@ -19,10 +19,10 @@ describe('servidor MCP', () => {
     await client.connect(new StdioClientTransport({ command: 'npx', args: ['tsx', 'mcp/server.ts', file], stderr: 'ignore' }));
 
     const tools = (await client.listTools()).tools.map(t => t.name);
-    expect(tools).toEqual(expect.arrayContaining(['forma_guide', 'forma_run', 'forma_summary', 'forma_get_scene', 'forma_set_level', 'forma_undo', 'forma_new_project']));
-    expect(textOf(await client.callTool({ name: 'forma_guide', arguments: {} }))).toContain('wall');
+    expect(tools).toEqual(expect.arrayContaining(['lume_guide', 'lume_run', 'lume_summary', 'lume_get_scene', 'lume_set_level', 'lume_undo', 'lume_new_project']));
+    expect(textOf(await client.callTool({ name: 'lume_guide', arguments: {} }))).toContain('wall');
 
-    const ok = await client.callTool({ name: 'forma_run', arguments: { commands: [
+    const ok = await client.callTool({ name: 'lume_run', arguments: { commands: [
       { cmd: 'rect', x: 0, y: 0, w: 8, h: 6, height: 0.2, material: 'tiles', name: 'piso' },
       { cmd: 'wall', points: [[0, 0], [8, 0], [8, 6], [0, 6]], closed: true, height: 3, material: 'brick', color: '#a5532f' },
       { cmd: 'addLevel', name: 'Telhado' },
@@ -30,13 +30,13 @@ describe('servidor MCP', () => {
     expect((ok as R).isError).toBeFalsy();
     expect(textOf(ok)).toContain('3 comando(s)');
 
-    const bad = await client.callTool({ name: 'forma_run', arguments: { commands: [{ cmd: 'rect', x: 0, y: 0, w: 1, h: 1, material: 'lava' }] } });
+    const bad = await client.callTool({ name: 'lume_run', arguments: { commands: [{ cmd: 'rect', x: 0, y: 0, w: 1, h: 1, material: 'lava' }] } });
     expect((bad as R).isError).toBe(true);
     expect(textOf(bad)).toMatch(/material inválido/);
 
-    expect(textOf(await client.callTool({ name: 'forma_set_level', arguments: { id: 'L2' } }))).toContain('Telhado');
-    await client.callTool({ name: 'forma_run', arguments: { commands: [{ cmd: 'rect', x: 0, y: 0, w: 8, h: 6, height: 0.3, material: 'wood' }] } });
-    const sum = textOf(await client.callTool({ name: 'forma_summary', arguments: {} }));
+    expect(textOf(await client.callTool({ name: 'lume_set_level', arguments: { id: 'L2' } }))).toContain('Telhado');
+    await client.callTool({ name: 'lume_run', arguments: { commands: [{ cmd: 'rect', x: 0, y: 0, w: 8, h: 6, height: 0.3, material: 'wood' }] } });
+    const sum = textOf(await client.callTool({ name: 'lume_summary', arguments: {} }));
     expect(sum).toContain('3 forma(s) em 2 andar(es)');
     expect(sum).toContain('andar Telhado');
     await client.close();
