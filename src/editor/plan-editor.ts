@@ -1,0 +1,324 @@
+/** Editor 2D (vista de planta): desenhar, selecionar e editar pontos. Só lê o Store e envia comandos. */
+import { type Vec2, v, add, sub, mul, dist, segDist, pointInPoly, quad, snapTo, lerp } from '../core/geometry';
+import type { Store } from '../core/store';
+import {
+  type Shape, outline, worldPoints, segmentCount, ctrlWorld, segmentMid, segmentLength, toWorld, bounds,
+} from '../core/scene';
+
+export type Tool = 'select' | 'pencil' | 'rect' | 'circle' | 'wall' | 'pan';
+type Handle = { kind: 'vert' | 'mid' | 'radius'; i: number; p: Vec2 };
+type Drag =
+  | { type: 'pan'; sx: number; sy: number; vx: number; vy: number }
+  | { type: 'move'; id: string; last: Vec2 }
+  | { type: 'vert' | 'mid' | 'radius'; id: string; i: number }
+  | { type: 'rect' | 'circle'; a: Vec2; b: Vec2 };
+
+const ACCENT = '#3ddc84';
+
+export class PlanEditor {
+  tool: Tool = 'pencil';
+  view = { x: 0, y: 0, z: 40 };
+  onToast: (msg: string) => void = () => {};
+  onCursor: (p: Vec2) => void = () => {};
+  private ctx: CanvasRenderingContext2D;
+  private stroke: Vec2[] | null = null;
+  private wallPts: Vec2[] | null = null;
+  private drag: Drag | null = null;
+  private hover: string | null = null;
+  private hoverH: Handle | null = null;
+  private mouse: Vec2 = v(0, 0);
+  private spaceDown = false;
+  private raf = 0;
+
+  constructor(private canvas: HTMLCanvasElement, private store: Store) {
+    this.ctx = canvas.getContext('2d')!;
+    new ResizeObserver(() => this.resize()).observe(canvas.parentElement!);
+    store.subscribe(() => this.redraw());
+    this.bind();
+  }
+
+  setTool(t: Tool) { this.tool = t; this.wallPts = null; this.updateCursor(); this.redraw(); }
+
+  // ---------- coordenadas ----------
+  private get W() { return this.canvas.clientWidth; }
+  private get H() { return this.canvas.clientHeight; }
+  toScreen = (p: Vec2) => v((p.x - this.view.x) * this.view.z + this.W / 2, (p.y - this.view.y) * this.view.z + this.H / 2);
+  toWorld = (sx: number, sy: number) => v((sx - this.W / 2) / this.view.z + this.view.x, (sy - this.H / 2) / this.view.z + this.view.y);
+  private evWorld(e: MouseEvent) { const r = this.canvas.getBoundingClientRect(); return this.toWorld(e.clientX - r.left, e.clientY - r.top); }
+  private snap = (p: Vec2) => (this.store.settings.snap ? snapTo(p, this.store.settings.gridStep) : p);
+
+  resize() {
+    const d = devicePixelRatio || 1;
+    this.canvas.width = this.W * d; this.canvas.height = this.H * d;
+    this.ctx.setTransform(d, 0, 0, d, 0, 0);
+    this.draw();
+  }
+
+  fit() {
+    const b = bounds(this.store.scene.shapes);
+    if (!b) { this.view = { x: 0, y: 0, z: 40 }; return this.redraw(); }
+    this.view.x = (b.minX + b.maxX) / 2; this.view.y = (b.minY + b.maxY) / 2;
+    this.view.z = Math.min(200, Math.max(5, Math.min(this.W / (b.maxX - b.minX || 1), this.H / (b.maxY - b.minY || 1)) * 0.75));
+    this.redraw();
+  }
+
+  // ---------- hit test ----------
+  private hit(s: Shape, p: Vec2) {
+    const tol = 0.25 + s.thickness / 2;
+    if (s.kind === 'circle') return dist(p, v(s.x, s.y)) < s.radius * s.scale + tol;
+    const w = outline(s), n = w.length;
+    for (let i = 0; i < (s.closed ? n : n - 1); i++) if (segDist(p, w[i], w[(i + 1) % n]) < tol) return true;
+    return s.closed && pointInPoly(p, w);
+  }
+  private shapeAt(p: Vec2) { return [...this.store.scene.shapes].reverse().find(s => this.hit(s, p)) ?? null; }
+  private handles(s: Shape): Handle[] {
+    if (s.kind === 'circle') return [{ kind: 'radius', i: 0, p: toWorld(s, v(s.radius, 0)) }];
+    const out: Handle[] = worldPoints(s).map((p, i) => ({ kind: 'vert' as const, i, p }));
+    for (let i = 0; i < segmentCount(s); i++) out.push({ kind: 'mid', i, p: segmentMid(s, i) });
+    return out;
+  }
+  private handleAt(s: Shape, p: Vec2) {
+    let best: Handle | null = null, bd = 9 / this.view.z;
+    for (const h of this.handles(s)) { const d = dist(h.p, p); if (d < bd) { bd = d; best = h; } }
+    return best;
+  }
+
+  // ---------- eventos ----------
+  private bind() {
+    const c = this.canvas, st = this.store;
+    c.addEventListener('contextmenu', e => e.preventDefault());
+    c.addEventListener('pointerdown', e => {
+      c.setPointerCapture(e.pointerId);
+      const p = this.evWorld(e);
+      const tool = this.spaceDown || e.button === 1 ? 'pan' : this.tool;
+      if (e.button === 2 && this.tool === 'wall') return this.finishWall();
+      if (tool === 'pan') { this.drag = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: this.view.x, vy: this.view.y }; return; }
+      if (tool === 'pencil') { this.stroke = [p]; return; }
+      if (tool === 'wall') {
+        const q = this.snap(p);
+        if (!this.wallPts) this.wallPts = [q];
+        else if (dist(q, this.wallPts[0]) < 0.3 && this.wallPts.length > 2) return this.finishWall(true);
+        else this.wallPts.push(q);
+        return this.redraw();
+      }
+      if (tool === 'rect' || tool === 'circle') { const a = this.snap(p); this.drag = { type: tool, a, b: a }; return; }
+      // selecionar
+      const cur = st.selected, h = cur && this.handleAt(cur, p);
+      if (cur && h) { st.beginGesture(); this.drag = { type: h.kind, id: cur.id, i: h.i }; return; }
+      const s = this.shapeAt(p);
+      st.select(s?.id ?? null);
+      if (s) { st.beginGesture(); this.drag = { type: 'move', id: s.id, last: this.snap(p) }; }
+    });
+    c.addEventListener('pointermove', e => {
+      const p = this.evWorld(e); this.mouse = p; this.onCursor(p);
+      if (this.stroke) { this.stroke.push(p); return this.redraw(); }
+      if (this.wallPts) return this.redraw();
+      const d = this.drag;
+      if (!d) {
+        if (this.tool === 'select') {
+          const cur = st.selected, hh = cur ? this.handleAt(cur, p) : null, s = this.shapeAt(p);
+          c.style.cursor = hh ? (hh.kind === 'mid' ? 'grab' : 'move') : s ? 'pointer' : 'default';
+          if (s?.id !== this.hover || JSON.stringify(hh) !== JSON.stringify(this.hoverH)) { this.hover = s?.id ?? null; this.hoverH = hh; this.redraw(); }
+        }
+        return;
+      }
+      try {
+        switch (d.type) {
+          case 'pan':
+            this.view.x = d.vx - (e.clientX - d.sx) / this.view.z; this.view.y = d.vy - (e.clientY - d.sy) / this.view.z; return this.redraw();
+          case 'move': {
+            const q = this.snap(p), dx = q.x - d.last.x, dy = q.y - d.last.y;
+            if (dx || dy) { st.exec({ cmd: 'move', id: d.id, dx, dy }); d.last = q; }
+            return;
+          }
+          case 'vert': {
+            const s = st.find(d.id)!; let q = this.snap(p);
+            if (e.shiftKey) { // trava em 45° em relação ao vizinho
+              const n = s.points.length, nb = toWorld(s, s.points[d.i > 0 ? d.i - 1 : s.closed ? n - 1 : 1]);
+              const dd = sub(p, nb), a = Math.round(Math.atan2(dd.y, dd.x) / (Math.PI / 4)) * (Math.PI / 4), L = Math.hypot(dd.x, dd.y);
+              q = add(nb, v(Math.cos(a) * L, Math.sin(a) * L));
+            }
+            return void st.exec({ cmd: 'movePoint', id: d.id, index: d.i, to: q });
+          }
+          case 'mid': {
+            const s = st.find(d.id)!, w = worldPoints(s), a = w[d.i], b = w[(d.i + 1) % w.length];
+            const straight = segDist(p, a, b) < 5 / this.view.z;
+            // controle tal que a curva passe pelo mouse em t=0.5
+            return void st.exec({ cmd: 'bend', id: d.id, segment: d.i, control: straight ? null : sub(mul(p, 2), mul(add(a, b), 0.5)) });
+          }
+          case 'radius': {
+            const s = st.find(d.id)!; let r = dist(p, v(s.x, s.y));
+            if (st.settings.snap) r = Math.max(st.settings.gridStep, Math.round(r / st.settings.gridStep) * st.settings.gridStep);
+            return void st.exec({ cmd: 'setRadius', id: d.id, radius: r });
+          }
+          case 'rect': case 'circle': d.b = this.snap(p); return this.redraw();
+        }
+      } catch (err) { this.onToast(String((err as Error).message)); }
+    });
+    c.addEventListener('pointerup', () => {
+      if (this.stroke) {
+        const raw = this.stroke; this.stroke = null;
+        const [id] = st.exec({ cmd: 'sketch', points: raw.map(p => [p.x, p.y]) });
+        if (id) {
+          const s = st.find(id)!;
+          this.onToast(s.kind === 'circle' ? 'Círculo reconhecido' : s.closed ? `Forma fechada · ${s.points.length} lados` : `Linha · ${s.points.length - 1} segmento(s)`);
+          st.select(id);
+        } else this.redraw();
+      }
+      const d = this.drag; this.drag = null;
+      if (!d) return;
+      if (d.type === 'move' || d.type === 'vert' || d.type === 'mid' || d.type === 'radius') st.endGesture();
+      if (d.type === 'rect' && Math.abs(d.b.x - d.a.x) > 0.05 && Math.abs(d.b.y - d.a.y) > 0.05) {
+        const [id] = st.exec({ cmd: 'rect', x: Math.min(d.a.x, d.b.x), y: Math.min(d.a.y, d.b.y), w: Math.abs(d.b.x - d.a.x), h: Math.abs(d.b.y - d.a.y), height: 0.2 });
+        st.select(id);
+      }
+      if (d.type === 'circle' && dist(d.a, d.b) > 0.1) {
+        const [id] = st.exec({ cmd: 'add', shape: 'circle', center: [d.a.x, d.a.y], radius: dist(d.a, d.b), height: 0.2 });
+        st.select(id);
+      }
+      this.redraw();
+    });
+    c.addEventListener('dblclick', e => {
+      if (this.tool === 'wall') return this.finishWall();
+      const s = st.selected; if (this.tool !== 'select' || !s || s.kind !== 'poly') return;
+      const p = this.evWorld(e), h = this.handleAt(s, p);
+      try {
+        if (h?.kind === 'vert') { st.exec({ cmd: 'removePoint', id: s.id, index: h.i }); return this.onToast('Ponto removido'); }
+        if (h?.kind === 'mid' && s.ctrl[h.i]) { st.exec({ cmd: 'bend', id: s.id, segment: h.i, control: null }); return this.onToast('Curva desfeita (reta)'); }
+        const w = worldPoints(s); let bi = -1, bd = 0.4 + s.thickness / 2;
+        for (let i = 0; i < segmentCount(s); i++) {
+          const a = w[i], b = w[(i + 1) % w.length], c2 = ctrlWorld(s, i);
+          const dd = c2 ? Math.min(...Array.from({ length: 17 }, (_, k) => dist(p, quad(a, c2, b, k / 16)))) : segDist(p, a, b);
+          if (dd < bd) { bd = dd; bi = i; }
+        }
+        if (bi >= 0) { st.exec({ cmd: 'insertPoint', id: s.id, after: bi, at: this.snap(p) }); this.onToast('Ponto adicionado'); }
+      } catch (err) { this.onToast((err as Error).message); }
+    });
+    c.addEventListener('wheel', e => {
+      e.preventDefault();
+      const r = c.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, before = this.toWorld(sx, sy);
+      this.view.z = Math.min(300, Math.max(5, this.view.z * Math.pow(1.0015, -e.deltaY)));
+      const after = this.toWorld(sx, sy); this.view.x += before.x - after.x; this.view.y += before.y - after.y;
+      this.redraw();
+    }, { passive: false });
+    addEventListener('keydown', e => {
+      if (e.key === ' ' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) { this.spaceDown = true; this.canvas.style.cursor = 'grab'; }
+      if (e.key === 'Enter' && this.wallPts) this.finishWall();
+      if (e.key === 'Escape' && this.wallPts) { this.wallPts = null; this.redraw(); }
+    });
+    addEventListener('keyup', e => { if (e.key === ' ') { this.spaceDown = false; this.updateCursor(); } });
+  }
+
+  private finishWall(closed = false) {
+    const pts = this.wallPts; this.wallPts = null;
+    if (pts && pts.length >= 2) {
+      const [id] = this.store.exec({ cmd: 'wall', points: pts.map(p => [p.x, p.y]), closed });
+      this.store.select(id); this.onToast(closed ? 'Cômodo criado' : 'Parede criada');
+    }
+    this.redraw();
+  }
+
+  private updateCursor() {
+    this.canvas.style.cursor = this.tool === 'pan' ? 'grab' : this.tool === 'select' ? 'default' : 'crosshair';
+  }
+
+  // ---------- desenho ----------
+  redraw() { cancelAnimationFrame(this.raf); this.raf = requestAnimationFrame(() => this.draw()); }
+
+  draw() {
+    const { ctx, W, H } = this;
+    ctx.fillStyle = '#0d0f10'; ctx.fillRect(0, 0, W, H);
+    if (this.store.settings.grid) this.drawGrid();
+    const sel = this.store.selection;
+    for (const s of this.store.scene.shapes) this.drawShape(s, s.id === sel, s.id === this.hover);
+    const d = this.drag;
+    if (d?.type === 'rect') this.drawGhost([d.a, v(d.b.x, d.a.y), d.b, v(d.a.x, d.b.y)], true, `${Math.abs(d.b.x - d.a.x).toFixed(2)} × ${Math.abs(d.b.y - d.a.y).toFixed(2)} m`);
+    if (d?.type === 'circle') {
+      const r = dist(d.a, d.b);
+      this.drawGhost(Array.from({ length: 48 }, (_, i) => add(d.a, v(Math.cos(i / 48 * 6.283) * r, Math.sin(i / 48 * 6.283) * r))), true, `r ${r.toFixed(2)} m`);
+    }
+    if (this.wallPts) {
+      const q = this.snap(this.mouse), pts = [...this.wallPts, q], last = this.wallPts[this.wallPts.length - 1];
+      this.drawGhost(pts, false, `${dist(last, q).toFixed(2)} m`);
+    }
+    if (this.stroke && this.stroke.length > 1) {
+      ctx.strokeStyle = 'rgba(61,220,132,.75)'; ctx.lineWidth = 2; ctx.beginPath();
+      this.stroke.forEach((p, i) => { const q = this.toScreen(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
+      ctx.stroke();
+    }
+    const cur = this.store.selected;
+    if (cur && this.tool === 'select') this.drawHandles(cur);
+  }
+
+  private drawGrid() {
+    const { ctx, W, H } = this, z = this.view.z, tl = this.toWorld(0, 0), br = this.toWorld(W, H);
+    let step = this.store.settings.gridStep * 2; while (step * z < 14) step *= 2;
+    for (const [st, col] of [[step, '#161a1d'], [step * 5, '#20262a']] as const) {
+      ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.beginPath();
+      for (let x = Math.floor(tl.x / st) * st; x <= br.x; x += st) { const sx = Math.round(this.toScreen(v(x, 0)).x) + 0.5; ctx.moveTo(sx, 0); ctx.lineTo(sx, H); }
+      for (let y = Math.floor(tl.y / st) * st; y <= br.y; y += st) { const sy = Math.round(this.toScreen(v(0, y)).y) + 0.5; ctx.moveTo(0, sy); ctx.lineTo(W, sy); }
+      ctx.stroke();
+    }
+    const o = this.toScreen(v(0, 0));
+    ctx.strokeStyle = 'rgba(61,220,132,.25)'; ctx.beginPath(); ctx.moveTo(o.x, 0); ctx.lineTo(o.x, H); ctx.moveTo(0, o.y); ctx.lineTo(W, o.y); ctx.stroke();
+  }
+
+  private tracePath(s: Shape) {
+    const { ctx } = this; ctx.beginPath();
+    if (s.kind === 'circle') { const c = this.toScreen(v(s.x, s.y)); ctx.arc(c.x, c.y, s.radius * s.scale * this.view.z, 0, Math.PI * 2); return; }
+    const w = worldPoints(s).map(this.toScreen);
+    ctx.moveTo(w[0].x, w[0].y);
+    for (let i = 0; i < segmentCount(s); i++) {
+      const b = w[(i + 1) % w.length], c = ctrlWorld(s, i);
+      if (c) { const q = this.toScreen(c); ctx.quadraticCurveTo(q.x, q.y, b.x, b.y); } else ctx.lineTo(b.x, b.y);
+    }
+    if (s.closed) ctx.closePath();
+  }
+
+  private drawShape(s: Shape, sel: boolean, hov: boolean) {
+    const { ctx } = this; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    this.tracePath(s);
+    if (s.closed && s.mode === 'solid') { ctx.fillStyle = s.color + '26'; ctx.fill(); }
+    ctx.strokeStyle = s.color; ctx.lineWidth = Math.max(1.5, s.thickness * this.view.z); ctx.stroke();
+    if (sel || hov) { this.tracePath(s); ctx.strokeStyle = sel ? ACCENT : 'rgba(61,220,132,.5)'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]); ctx.stroke(); ctx.setLineDash([]); }
+  }
+
+  private drawGhost(pts: Vec2[], closed: boolean, label: string) {
+    const { ctx } = this; ctx.beginPath();
+    pts.forEach((p, i) => { const q = this.toScreen(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
+    if (closed) ctx.closePath();
+    ctx.setLineDash([6, 5]); ctx.strokeStyle = ACCENT; ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]);
+    this.label(lerp(pts[pts.length - 2] ?? pts[0], pts[pts.length - 1], 0.5), label);
+  }
+
+  private drawHandles(s: Shape) {
+    const { ctx } = this; ctx.lineWidth = 1.5; ctx.strokeStyle = ACCENT;
+    for (const h of this.handles(s)) {
+      const q = this.toScreen(h.p), act = this.hoverH?.kind === h.kind && this.hoverH.i === h.i;
+      ctx.fillStyle = act ? ACCENT : h.kind === 'mid' && s.ctrl[h.i] ? '#1f5c3c' : '#0d0f10';
+      ctx.beginPath();
+      if (h.kind === 'vert') ctx.rect(q.x - 5, q.y - 5, 10, 10); else ctx.arc(q.x, q.y, h.kind === 'radius' ? 6 : 4.5, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+    }
+    const d = this.drag;
+    if (!d || (d.type !== 'vert' && d.type !== 'mid' && d.type !== 'radius')) return;
+    if (s.kind === 'circle') return this.label(v(s.x, s.y), `r ${(s.radius * s.scale).toFixed(2)} m`);
+    const n = s.points.length, segs = d.type === 'vert' ? [(d.i - 1 + n) % n, d.i] : [d.i], w = worldPoints(s);
+    for (const i of new Set(segs)) {
+      if (i < 0 || i >= segmentCount(s)) continue;
+      const a = w[i], b = w[(i + 1) % n];
+      let t = `${segmentLength(s, i).toFixed(2)} m`;
+      if (!ctrlWorld(s, i)) t += ` · ${Math.round((-Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI)}°`;
+      this.label(segmentMid(s, i), t);
+    }
+  }
+
+  private label(p: Vec2, t: string) {
+    const { ctx } = this, q = this.toScreen(p);
+    ctx.font = '12px Inter, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const w = ctx.measureText(t).width + 12;
+    ctx.fillStyle = '#15181a'; ctx.strokeStyle = '#2a9d5f'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(q.x - w / 2, q.y - 24, w, 20, 5); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#d8dde0'; ctx.fillText(t, q.x, q.y - 14);
+  }
+}

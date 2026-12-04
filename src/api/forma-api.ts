@@ -1,0 +1,63 @@
+/**
+ * API pública para IAs e automação. Exposta em window.Forma.
+ * Tudo passa pelo mesmo sistema de comandos que a interface usa.
+ */
+import type { Store } from '../core/store';
+import type { Command } from '../core/commands';
+import type { Viewport3D } from '../view3d/viewport';
+
+export const API_SPEC = {
+  name: 'Forma', version: '0.2',
+  units: 'metros. Plano: x para a direita, y para baixo (vista de cima). Altura 3D = height, base = elevation.',
+  entry: 'window.Forma.run([...comandos])  — atômico: se um comando falhar, nada muda.',
+  commands: {
+    rect: { x: 'number', y: 'number', w: 'number', h: 'number', '...estilo': '' },
+    wall: { points: '[[x,y],...]', closed: 'bool (true = cômodo fechado)', '...estilo': '' },
+    add: { shape: "'poly' | 'circle'", points: '[[x,y],...] (poly)', closed: 'bool', curves: '[[segmento,[cx,cy]],...]', center: '[x,y] (circle)', radius: 'number' },
+    sketch: { points: '[[x,y],...] traço livre; passa pelo reconhecimento inteligente' },
+    update: { id: 'string', '...estilo': '' },
+    move: { id: 'string', dx: 'number', dy: 'number' },
+    movePoint: { id: 'string', index: 'int', to: '[x,y]' },
+    insertPoint: { id: 'string', after: 'int', at: '[x,y]' },
+    removePoint: { id: 'string', index: 'int' },
+    bend: { id: 'string', segment: 'int (ponto i → i+1)', control: '[x,y] ou null (reta)' },
+    setRadius: { id: 'string', radius: 'number' },
+    duplicate: { id: 'string', dx: 'number', dy: 'number' },
+    remove: { id: 'string' },
+    clear: {},
+  },
+  style: {
+    name: 'texto', color: '#rrggbb', thickness: 'espessura da parede/linha (m)', height: 'altura 3D (m)',
+    elevation: 'base 3D (m)', rotation: 'graus', scale: 'fator', mode: "'solid' (bloco) | 'walls' (só paredes do contorno)",
+  },
+  example: [
+    { cmd: 'rect', x: 0, y: 0, w: 10, h: 8, height: 0.2, color: '#8a939a', name: 'piso' },
+    { cmd: 'wall', points: [[0, 0], [10, 0], [10, 8], [0, 8]], closed: true, height: 3, thickness: 0.2, color: '#e6e8ea', name: 'paredes' },
+    { cmd: 'add', shape: 'circle', center: [5, 4], radius: 0.4, height: 3, color: '#c9a27e', name: 'coluna' },
+  ],
+};
+
+export function createApi(store: Store, view3d: Viewport3D) {
+  const run = (cmds: Command | Command[]) => store.exec(cmds);
+  const api = {
+    help: () => API_SPEC,
+    run,
+    getScene: () => store.toJSON(),
+    /** Substitui a cena por um JSON no formato de getScene(). */
+    loadScene(json: { shapes: Record<string, unknown>[] }) {
+      store.exec([{ cmd: 'clear' }, ...json.shapes.map(s => ({ ...s, cmd: 'add' }) as unknown as Command)]);
+    },
+    select: (id: string | null) => store.select(id),
+    undo: () => store.undo(),
+    redo: () => store.redo(),
+    /** Exporta GLB (glTF binário) como ArrayBuffer. */
+    exportGLB: () => view3d.exportGLB(),
+    exportOBJ: () => view3d.exportOBJ(),
+    /** Imagem PNG (data URL) da vista 3D: útil para a IA "ver" o resultado. */
+    snapshot3D: () => view3d.renderer.domElement.toDataURL('image/png'),
+  };
+  const shortcuts = Object.fromEntries(
+    Object.keys(API_SPEC.commands).map(k => [k, (o: Record<string, unknown> = {}) => run({ ...o, cmd: k } as Command)[0]]),
+  );
+  return Object.assign(api, shortcuts);
+}

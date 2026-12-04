@@ -1,0 +1,132 @@
+/** Vista 3D: renderiza a cena, órbita de câmera, seleção por clique e exportação glTF. */
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js';
+import type { Store } from '../core/store';
+import { bounds } from '../core/scene';
+import { buildGeometry } from './mesh-builder';
+
+const ACCENT = 0x3ddc84;
+
+export class Viewport3D {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(50, 1, 0.05, 2000);
+  readonly controls: OrbitControls;
+  private content = new THREE.Group();
+  private grid: THREE.GridHelper;
+  private raycaster = new THREE.Raycaster();
+  private dirty = true;
+  private fitted = false;
+
+  constructor(private host: HTMLElement, private store: Store) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    this.renderer.setPixelRatio(devicePixelRatio);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    host.appendChild(this.renderer.domElement);
+
+    this.scene.background = new THREE.Color(0x0d0f10);
+    this.scene.fog = new THREE.Fog(0x0d0f10, 60, 180);
+    this.scene.add(new THREE.HemisphereLight(0xdfe8e3, 0x1a1d1f, 1.4));
+    const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+    sun.position.set(18, 30, 12); sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 120 });
+    sun.shadow.bias = -0.0005;
+    this.scene.add(sun);
+
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0x141719, roughness: 1 }));
+    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.001; ground.receiveShadow = true; ground.name = '__ground';
+    this.scene.add(ground);
+    this.grid = new THREE.GridHelper(200, 200, 0x2a9d5f, 0x30373c);
+    this.grid.position.y = 0.002;
+    (this.grid.material as THREE.Material).transparent = true; (this.grid.material as THREE.Material).opacity = 0.8;
+    this.scene.add(this.grid, this.content);
+
+    this.camera.position.set(14, 14, 18);
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.02;
+
+    new ResizeObserver(() => this.resize()).observe(host);
+    store.subscribe(() => { this.dirty = true; });
+    this.bindPick();
+    this.loop();
+  }
+
+  private resize() {
+    const w = this.host.clientWidth, h = this.host.clientHeight;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h); this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+  }
+
+  private bindPick() {
+    let down: { x: number; y: number } | null = null;
+    const el = this.renderer.domElement;
+    el.addEventListener('pointerdown', e => (down = { x: e.clientX, y: e.clientY }));
+    el.addEventListener('pointerup', e => {
+      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
+      const r = el.getBoundingClientRect();
+      this.raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera);
+      const hit = this.raycaster.intersectObjects(this.content.children, false).find(i => i.object.userData.id);
+      this.store.select(hit?.object.userData.id ?? null);
+    });
+  }
+
+  private rebuild() {
+    for (const c of [...this.content.children]) {
+      this.content.remove(c);
+      c.traverse(o => { const m = o as THREE.Mesh; m.geometry?.dispose(); (m.material as THREE.Material | undefined)?.dispose?.(); });
+    }
+    const sel = this.store.selection;
+    for (const s of this.store.scene.shapes) {
+      let geo: THREE.BufferGeometry;
+      try { geo = buildGeometry(s); } catch { continue; }
+      const isSel = s.id === sel;
+      const mat = new THREE.MeshStandardMaterial({ color: s.color, roughness: 0.82, metalness: 0.02, emissive: isSel ? ACCENT : 0x000000, emissiveIntensity: isSel ? 0.18 : 0 });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.y = s.elevation; mesh.castShadow = mesh.receiveShadow = true;
+      mesh.userData = { id: s.id }; mesh.name = s.name || s.id;
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), new THREE.LineBasicMaterial({ color: isSel ? ACCENT : 0x000000, transparent: !isSel, opacity: isSel ? 1 : 0.25 }));
+      edges.name = '__edges'; mesh.add(edges);
+      this.content.add(mesh);
+    }
+    this.grid.visible = this.store.settings.grid;
+    if (!this.fitted && this.store.scene.shapes.length) { this.fit(); this.fitted = true; }
+  }
+
+  fit() {
+    const b = bounds(this.store.scene.shapes);
+    if (!b) return;
+    const cx = (b.minX + b.maxX) / 2, cz = (b.minY + b.maxY) / 2;
+    const size = Math.max(b.maxX - b.minX, b.maxY - b.minY, 4);
+    this.controls.target.set(cx, 0, cz);
+    this.camera.position.set(cx + size * 0.8, size * 0.9, cz + size * 1.1);
+    this.controls.update();
+  }
+
+  private loop = () => {
+    requestAnimationFrame(this.loop);
+    if (this.dirty) { this.rebuild(); this.dirty = false; }
+    if (!this.host.clientWidth) return;
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  /** Grupo limpo (sem bordas/auxiliares) pronto para exportar. */
+  private exportGroup() {
+    const g = this.content.clone(true);
+    g.traverse(o => { o.children.filter(c => c.name === '__edges').forEach(c => o.remove(c)); });
+    g.children.forEach(m => { const mat = ((m as THREE.Mesh).material as THREE.MeshStandardMaterial).clone(); mat.emissive.set(0); (m as THREE.Mesh).material = mat; });
+    g.name = 'FormaScene';
+    return g;
+  }
+  exportGLB(): Promise<ArrayBuffer> {
+    this.rebuild();
+    return new GLTFExporter().parseAsync(this.exportGroup(), { binary: true }) as Promise<ArrayBuffer>;
+  }
+  exportOBJ(): string { this.rebuild(); return new OBJExporter().parse(this.exportGroup()); }
+}
