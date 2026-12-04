@@ -21,6 +21,9 @@ export const API_SPEC = {
     insertPoint: { id: 'string', after: 'int', at: '[x,y]' },
     removePoint: { id: 'string', index: 'int' },
     bend: { id: 'string', segment: 'int (ponto i → i+1)', control: '[x,y] ou null (reta)' },
+    movePoints: { points: '[[id, índice], ...]', dx: 'number', dy: 'number' },
+    removePoints: { points: '[[id, índice], ...]' },
+    connect: { from: '[id, índice]', to: '[id, índice]', merge: 'bool: une duas linhas abertas em uma só' },
     setRadius: { id: 'string', radius: 'number' },
     duplicate: { id: 'string', dx: 'number', dy: 'number' },
     remove: { id: 'string' },
@@ -47,7 +50,8 @@ export function createApi(store: Store, view3d: Viewport3D) {
     loadScene(json: { shapes: Record<string, unknown>[] }) {
       store.exec([{ cmd: 'clear' }, ...json.shapes.map(s => ({ ...s, cmd: 'add' }) as unknown as Command)]);
     },
-    select: (id: string | null) => store.select(id),
+    /** Seleciona formas (e opcionalmente pontos [[id, índice], ...]). */
+    select: (ids: string | string[] | null, points: [string, number][] = []) => store.select(ids, points.map(([id, i]) => ({ id, i }))),
     undo: () => store.undo(),
     redo: () => store.redo(),
     /** Exporta GLB (glTF binário) como ArrayBuffer. */
@@ -55,6 +59,8 @@ export function createApi(store: Store, view3d: Viewport3D) {
     exportOBJ: () => view3d.exportOBJ(),
     /** Imagem PNG (data URL) da vista 3D: útil para a IA "ver" o resultado. */
     snapshot3D: () => view3d.renderer.domElement.toDataURL('image/png'),
+    /** Interno (testes automatizados): posição na tela de um ponto 3D [x, altura, y]. */
+    _screen3D: ([x, h, y]: [number, number, number]) => view3d.toClient(x, h, y),
   };
   const shortcuts = Object.fromEntries(
     Object.keys(API_SPEC.commands).map(k => [k, (o: Record<string, unknown> = {}) => run({ ...o, cmd: k } as Command)[0]]),

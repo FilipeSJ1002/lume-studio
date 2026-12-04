@@ -14,6 +14,9 @@ npm run build    # versão de produção em dist/
 ## O que já faz
 - **Lápis inteligente**: traço livre vira retas alinhadas (0°/45°/90°), fecha formas, reconhece círculos e gruda em cantos existentes.
 - **Paredes**: clique ponto a ponto; clique no primeiro ponto para fechar um cômodo.
+- **Seleção múltipla**: caixa de seleção (arrastar no vazio) e Ctrl+clique, no 2D e no 3D; edição em grupo no painel.
+- **Conexão de estruturas**: arraste um ponto até outro (ímã) e eles passam a andar juntos; ou selecione 2 pontos e use Conectar / Unir linhas.
+- **Edição no 3D**: as mesmas alças do 2D, mais a ▲ para puxar a altura.
 - **Edição por pontos**: arrastar pontas, puxar o meio para curvar, inserir e remover pontos, medidas ao vivo.
 - **3D ao vivo**: altura, elevação, bloco ou paredes, sombras, câmera orbital e clique para selecionar.
 - **Vistas**: 2D, Dividido e 3D (teclas 1, 2 e 3).
@@ -41,7 +44,10 @@ o que dá desfazer/refazer, validação e lotes atômicos de graça, e prepara o
 | H / Espaço | Mover vista | F | Centralizar |
 | G / S | Grade / Ímã | 1 2 3 | 2D / Dividido / 3D |
 | Ctrl+Z / Ctrl+Shift+Z | Desfazer / Refazer | Ctrl+D | Duplicar |
-| Del | Apagar | Shift (arrastando ponto) | Trava em 45° |
+| Del | Apagar seleção (ou pontos) | Shift (arrastando ponto) | Trava em 45° |
+| Ctrl+clique | Somar/tirar da seleção | Ctrl+A | Selecionar tudo |
+| Arrastar no vazio | Caixa de seleção | Alt (arrastando ponto) | Sem ímã |
+| 3D: botão direito | Girar câmera | 3D: Shift+direito | Mover câmera |
 
 ## Roteiro
 1. ~~Desenho inteligente 2D~~ · ~~Edição de pontos~~ · ~~3D e exportação~~

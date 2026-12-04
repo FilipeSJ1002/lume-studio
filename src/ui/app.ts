@@ -6,7 +6,9 @@ import type { Command } from '../core/commands';
 import type { Shape } from '../core/scene';
 import { PlanEditor, type Tool } from '../editor/plan-editor';
 import { Viewport3D } from '../view3d/viewport';
+import { Editor3D } from '../view3d/editor3d';
 import { API_SPEC, createApi } from '../api/forma-api';
+import { connectInfo, connectSelected, deleteSelection, duplicateSelection } from '../editor/selection-ops';
 
 const PALETTE = ['#3ddc84', '#e6e8ea', '#8a939a', '#4b5258', '#4aa3ff', '#ffb547', '#ff5d6c', '#b57bff', '#c9a27e', '#7a5c3e'];
 const TOOLS: { id: Tool; label: string; key: string }[] = [
@@ -46,11 +48,11 @@ export function mountApp(root: HTMLElement, store: Store) {
   </nav>
   <main id="views" class="split">
     <div class="pane" id="pane2d"><canvas id="cv2d"></canvas><span class="tag">Planta</span></div>
-    <div class="pane" id="pane3d"><span class="tag">3D · arraste para girar, botão direito para mover</span></div>
+    <div class="pane" id="pane3d"><span class="tag" id="tag3d">3D</span></div>
   </main>
   <aside id="props"></aside>
   <footer><span id="stTool"></span><span id="stPos"></span><span id="stCount"></span><span class="spacer"></span>
-    <span><span class="k">Scroll</span> zoom · <span class="k">Espaço</span> arrastar · <span class="k">Del</span> apagar · <span class="k">Ctrl+D</span> duplicar</span></footer>
+    <span><span class="k">Scroll</span> zoom · <span class="k">Espaço</span> arrastar · <span class="k">Del</span> apagar · <span class="k">Ctrl+clique</span> somar · <span class="k">Ctrl+A</span> tudo · <span class="k">Ctrl+D</span> duplicar</span></footer>
   <div class="pop" id="ai">
     <h3 style="color:var(--accent)">Comandos (humanos e IA)</h3>
     <p>Lista de comandos JSON. Uma IA também pode usar <code>window.Forma</code> (veja <code>Forma.help()</code>).</p>
@@ -72,6 +74,7 @@ export function mountApp(root: HTMLElement, store: Store) {
 
   const plan = new PlanEditor($<HTMLCanvasElement>('cv2d'), store);
   const view3d = new Viewport3D($('pane3d'), store);
+  const ed3d = new Editor3D(view3d, store, () => plan.tool, toast);
   plan.onToast = toast;
   plan.onCursor = p => ($('stPos').textContent = `x ${p.x.toFixed(2)}  y ${p.y.toFixed(2)}`);
   (window as unknown as { Forma: unknown }).Forma = createApi(store, view3d);
@@ -79,7 +82,9 @@ export function mountApp(root: HTMLElement, store: Store) {
   // ----- ferramentas e vista -----
   const setTool = (t: Tool) => {
     plan.setTool(t);
+    ed3d.refresh();
     document.querySelectorAll<HTMLElement>('nav [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+    $('tag3d').textContent = t === 'select' ? '3D · arraste no vazio: caixa de seleção · botão direito: girar · Shift+direito: mover' : '3D · arraste para girar · botão direito: mover';
     $('stTool').innerHTML = `Ferramenta: <span class="k">${TOOLS.find(x => x.id === t)!.label}</span>`;
   };
   document.querySelectorAll<HTMLElement>('nav [data-tool]').forEach(b => (b.onclick = () => setTool(b.dataset.tool as Tool)));
@@ -147,55 +152,86 @@ export function mountApp(root: HTMLElement, store: Store) {
   };
 
   const renderProps = () => {
-    const el = $('props'), s = store.selected;
+    const el = $('props'), list = store.selectedShapes, s = list[0];
     if (!s) {
       el.innerHTML = `<h3>Começar</h3><div class="empty">
         <span class="badge">D</span> desenhe à mão livre: as retas se corrigem sozinhas.<br>
         <span class="badge">W</span> clique ponto a ponto para levantar paredes. Duplo clique ou Enter termina.<br>
-        <span class="badge">V</span> selecione para editar cor, altura e pontos.<br><br>
+        <span class="badge">V</span> selecione para editar. Arraste no vazio para fazer uma caixa de seleção, e use <span class="badge">Ctrl</span> + clique para somar itens.<br><br>
         A vista 3D atualiza enquanto você desenha.</div>`;
       return;
     }
-    const type = s.kind === 'circle' ? 'Círculo' : s.closed ? `Polígono · ${s.points.length} lados` : `Linha · ${s.points.length - 1} segmento(s)`;
-    el.innerHTML = `<h3>Forma selecionada</h3>
-      <div class="row"><span class="badge">${type}</span></div>
-      <div class="row"><input type="text" id="pName" placeholder="Nome (ex.: parede norte)" value="${esc(s.name)}"></div>
-      <div class="row"><label>Cor</label><div class="swatches">${swatches(s.color)}</div></div>
-      ${s.closed ? `<div class="row"><label>Tipo 3D</label><div class="seg" id="pMode"><button data-m="solid" class="${s.mode === 'solid' ? 'on' : ''}">Bloco</button><button data-m="walls" class="${s.mode === 'walls' ? 'on' : ''}">Paredes</button></div></div>` : ''}
+    const multi = list.length > 1, allClosed = list.every(x => x.closed);
+    const type = multi ? `${list.length} formas` : s.kind === 'circle' ? 'Círculo' : s.closed ? `Polígono · ${s.points.length} lados` : `Linha · ${s.points.length - 1} segmento(s)`;
+    const mixed = (k: keyof Shape) => multi && list.some(x => x[k] !== s[k]);
+    const ci = connectInfo(store), np = store.points.length;
+    el.innerHTML = `<h3>${multi ? 'Seleção múltipla: altera tudo junto' : 'Forma selecionada'}</h3>
+      <div class="row"><span class="badge">${type}</span>${np ? ` <span class="badge">${np} ponto(s)</span>` : ''}</div>
+      ${np ? `<div class="row"><h3>Pontos</h3><div class="btns">
+        ${ci ? `<button id="pConnect" title="Leva o 1º ponto até o 2º">Conectar pontos</button>` : ''}
+        ${ci?.canMerge ? `<button id="pMerge" title="Une as duas linhas em uma só">Unir linhas</button>` : ''}
+        <button id="pDelPts">Remover pontos</button></div>
+        ${!ci ? `<div class="help">Selecione 2 pontos de estruturas diferentes (Ctrl + clique) para conectar.<br>Ou arraste um ponto até outro: o ímã conecta.</div>` : ''}</div>` : ''}
+      ${multi ? '' : `<div class="row"><input type="text" id="pName" placeholder="Nome (ex.: parede norte)" value="${esc(s.name)}"></div>`}
+      <div class="row"><label>Cor ${mixed('color') ? '<span>vários</span>' : ''}</label><div class="swatches">${swatches(mixed('color') ? '' : s.color)}</div></div>
+      ${allClosed ? `<div class="row"><label>Tipo 3D</label><div class="seg" id="pMode"><button data-m="solid" class="${!mixed('mode') && s.mode === 'solid' ? 'on' : ''}">Bloco</button><button data-m="walls" class="${!mixed('mode') && s.mode === 'walls' ? 'on' : ''}">Paredes</button></div></div>` : ''}
       ${slider('height', 'Altura', 0.05, 12, 0.05, s.height, FMT.height)}
-      ${slider('thickness', s.closed && s.mode === 'solid' ? 'Contorno' : 'Espessura', 0.05, 2, 0.05, s.thickness, FMT.thickness)}
+      ${slider('thickness', s.closed && s.mode === 'solid' && !multi ? 'Contorno' : 'Espessura', 0.05, 2, 0.05, s.thickness, FMT.thickness)}
       ${slider('elevation', 'Elevação', 0, 12, 0.05, s.elevation, FMT.elevation)}
       ${slider('rotation', 'Rotação', -180, 180, store.settings.snap ? 15 : 1, s.rotation, FMT.rotation)}
       ${slider('scale', 'Tamanho', 0.1, 4, 0.05, s.scale, FMT.scale)}
       <div class="row btns"><button id="pDup">Duplicar</button><button id="pDel">Apagar</button></div>
-      <h3 style="margin-top:18px">Editar pontos <span style="font-weight:400">(ferramenta V)</span></h3>
-      <div class="help">${s.kind === 'poly' ? `
-        <span class="badge">▢</span> arraste a ponta: tamanho e direção<br><span class="badge">Shift</span> trava em 45°<br>
-        <span class="badge">●</span> puxe o meio: vira curva<br><span class="badge">2× clique</span> na linha: novo ponto<br>
-        <span class="badge">2× clique</span> no ponto: remove<br><span class="badge">2× clique</span> na ● da curva: volta a reta`
-        : `Arraste a <span class="badge">●</span> da borda para mudar o raio.`}</div>`;
-    const upd = (props: Record<string, unknown>) => safe(() => store.exec({ cmd: 'update', id: s.id, ...props } as Command));
-    el.querySelectorAll<HTMLElement>('.sw').forEach(d => (d.onclick = () => upd({ color: d.dataset.c })));
-    $<HTMLInputElement>('pColor').onchange = e => upd({ color: (e.target as HTMLInputElement).value });
-    $<HTMLInputElement>('pName').onchange = e => upd({ name: (e.target as HTMLInputElement).value });
-    el.querySelectorAll<HTMLElement>('#pMode button').forEach(b => (b.onclick = () => upd({ mode: b.dataset.m })));
+      <h3 style="margin-top:18px">Atalhos de edição <span style="font-weight:400">(2D e 3D)</span></h3>
+      <div class="help">
+        <span class="badge">Arrastar no vazio</span> caixa de seleção<br>
+        <span class="badge">Ctrl + clique</span> soma ou tira item/ponto<br>
+        <span class="badge">▢</span> arraste a ponta: tamanho e direção<br>
+        <span class="badge">Ponto sobre ponto</span> conecta as estruturas<br>
+        <span class="badge">Alt</span> arrasta sem ímã · <span class="badge">Shift</span> trava em 45°<br>
+        <span class="badge">●</span> puxe o meio: vira curva<br>
+        <span class="badge">2× clique</span> na linha: novo ponto · no ponto: remove<br>
+        <span class="badge">▲</span> no 3D: puxe para mudar a altura</div>`;
+
+    // aplica o mesmo valor em todas as formas selecionadas (um passo de desfazer)
+    const updAll = (props: Record<string, unknown>) => safe(() => store.exec(list.map(x => ({ cmd: 'update', id: x.id, ...props }) as Command)));
+    el.querySelectorAll<HTMLElement>('.sw').forEach(d => (d.onclick = () => updAll({ color: d.dataset.c })));
+    $<HTMLInputElement>('pColor').onchange = e => updAll({ color: (e.target as HTMLInputElement).value });
+    if (!multi) $<HTMLInputElement>('pName').onchange = e => updAll({ name: (e.target as HTMLInputElement).value });
+    el.querySelectorAll<HTMLElement>('#pMode button').forEach(b => (b.onclick = () => updAll({ mode: b.dataset.m })));
     el.querySelectorAll<HTMLInputElement>('input[data-k]').forEach(inp => {
-      const k = inp.dataset.k!;
+      const k = inp.dataset.k as keyof Shape;
+      // em grupo: altura/espessura/elevação/rotação/tamanho somam a diferença, mantendo as proporções entre itens
+      // valores de partida: fixados na abertura do painel (vale para mouse e teclado)
+      const base = new Map(list.map(x => [x.id, x[k] as number])), start = +inp.value;
       inp.onpointerdown = () => store.beginGesture();
-      inp.oninput = () => { $('v_' + k).textContent = FMT[k](+inp.value); safe(() => store.exec({ cmd: 'update', id: s.id, [k]: +inp.value } as Command)); };
+      inp.oninput = () => {
+        $('v_' + k).textContent = FMT[k](+inp.value);
+        const delta = +inp.value - start;
+        safe(() => store.exec(list.map(x => {
+          const b0 = base.get(x.id) ?? (x[k] as number);
+          let val = multi ? b0 + delta : +inp.value;
+          if (k === 'scale' && multi) val = b0 * (+inp.value / (start || 1));
+          if (k !== 'rotation' && k !== 'elevation') val = Math.max(0.05, val);
+          if (k === 'elevation') val = Math.max(0, val);
+          return { cmd: 'update', id: x.id, [k]: Math.round(val * 1000) / 1000 } as Command;
+        })));
+      };
       inp.onchange = () => store.endGesture();
     });
-    $('pDup').onclick = () => { const [id] = store.exec({ cmd: 'duplicate', id: s.id }); store.select(id); };
-    $('pDel').onclick = () => store.exec({ cmd: 'remove', id: s.id });
+    $('pDup').onclick = () => duplicateSelection(store);
+    $('pDel').onclick = () => deleteSelection(store);
+    if (np) {
+      $('pDelPts').onclick = () => safe(() => deleteSelection(store));
+      if (ci) $('pConnect').onclick = () => safe(() => { connectSelected(store, false); toast('Pontos conectados'); });
+      if (ci?.canMerge) $('pMerge').onclick = () => safe(() => { connectSelected(store, true); toast('Linhas unidas em uma só'); });
+    }
   };
 
   // Durante um arraste de slider, não recriar o painel (perderia o foco).
-  let lastSel: string | null = '__';
   store.subscribe(reason => {
     syncTop();
     const sliding = document.activeElement instanceof HTMLInputElement && document.activeElement.type === 'range';
-    if (reason !== 'scene' || store.selection !== lastSel || !sliding) { if (!(sliding && store.selection === lastSel)) renderProps(); }
-    lastSel = store.selection;
+    if (!(sliding && reason === 'scene')) renderProps();
   });
 
   // ----- teclado -----
@@ -204,9 +240,10 @@ export function mountApp(root: HTMLElement, store: Store) {
     const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
     if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? store.redo() : store.undo(); return; }
     if (mod && k === 'y') { e.preventDefault(); store.redo(); return; }
-    if (mod && k === 'd' && store.selection) { e.preventDefault(); const [id] = store.exec({ cmd: 'duplicate', id: store.selection }); store.select(id); return; }
+    if (mod && k === 'd') { e.preventDefault(); duplicateSelection(store); return; }
+    if (mod && k === 'a') { e.preventDefault(); store.select(store.scene.shapes.map(x => x.id)); return; }
     if (mod) return;
-    if ((k === 'delete' || k === 'backspace') && store.selection) { store.exec({ cmd: 'remove', id: store.selection }); return; }
+    if (k === 'delete' || k === 'backspace') { safe(() => deleteSelection(store)); return; }
     if (k === 'escape') { store.select(null); pops.forEach(p => $(p).classList.remove('open')); }
     const t = TOOLS.find(x => x.key.toLowerCase() === k); if (t) setTool(t.id);
     if (k === 'g') $('tGrid').click();

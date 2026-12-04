@@ -6,11 +6,17 @@ import { worldPoints } from './scene';
 
 export interface Settings { grid: boolean; snap: boolean; smart: boolean; gridStep: number }
 
+/** Referência a um ponto: forma + índice do vértice. */
+export interface PointRef { id: string; i: number }
+
 type Listener = (reason: 'scene' | 'selection' | 'settings') => void;
 
 export class Store {
   scene: Scene = emptyScene();
-  selection: string | null = null;
+  /** Formas selecionadas (ordem de seleção). */
+  selection: string[] = [];
+  /** Pontos selecionados (vértices). */
+  points: PointRef[] = [];
   settings: Settings = { grid: true, snap: true, smart: true, gridStep: 0.5 };
   private undoStack: string[] = [];
   private redoStack: string[] = [];
@@ -20,7 +26,11 @@ export class Store {
   subscribe(fn: Listener) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   emit(reason: Parameters<Listener>[0]) { this.listeners.forEach(fn => fn(reason)); }
 
-  get selected() { return this.scene.shapes.find(s => s.id === this.selection) ?? null; }
+  /** A forma selecionada, se houver exatamente uma. */
+  get selected() { return this.selection.length === 1 ? this.find(this.selection[0]) : null; }
+  get selectedShapes() { return this.selection.map(id => this.find(id)).filter((s): s is NonNullable<typeof s> => !!s); }
+  isSelected(id: string) { return this.selection.includes(id); }
+  isPointSelected(id: string, i: number) { return this.points.some(p => p.id === id && p.i === i); }
   find(id: string) { return this.scene.shapes.find(s => s.id === id) ?? null; }
 
   recognizeOptions(): { smart: boolean; snap: boolean; gridStep: number; weldTargets: Vec2[] } {
@@ -40,7 +50,7 @@ export class Store {
     this.scene = work;
     if (this.gesture) this.gesture.changed = true;
     else { this.pushUndo(before); }
-    if (this.selection && !this.find(this.selection)) this.selection = null;
+    this.pruneSelection();
     this.emit('scene');
     return results;
   }
@@ -53,7 +63,28 @@ export class Store {
     this.persist();
   }
 
-  select(id: string | null) { if (id !== this.selection) { this.selection = id; this.emit('selection'); } }
+  /** Define a seleção. Aceita um id, vários ids ou null. */
+  select(ids: string | string[] | null, points: PointRef[] = []) {
+    const list = ids === null ? [] : Array.isArray(ids) ? [...new Set(ids)] : [ids];
+    for (const p of points) if (!list.includes(p.id)) list.push(p.id);
+    const same = JSON.stringify([list, points]) === JSON.stringify([this.selection, this.points]);
+    this.selection = list; this.points = points.map(p => ({ ...p }));
+    if (!same) this.emit('selection');
+  }
+  /** Ctrl+clique numa forma. */
+  toggle(id: string) {
+    if (this.isSelected(id)) this.select(this.selection.filter(x => x !== id), this.points.filter(p => p.id !== id));
+    else this.select([...this.selection, id], this.points);
+  }
+  /** Ctrl+clique num ponto. */
+  togglePoint(ref: PointRef) {
+    const pts = this.isPointSelected(ref.id, ref.i) ? this.points.filter(p => !(p.id === ref.id && p.i === ref.i)) : [...this.points, ref];
+    this.select(this.selection, pts);
+  }
+  private pruneSelection() {
+    this.selection = this.selection.filter(id => this.find(id));
+    this.points = this.points.filter(p => { const s = this.find(p.id); return s && s.kind === 'poly' && p.i < s.points.length; });
+  }
   setSetting<K extends keyof Settings>(k: K, val: Settings[K]) { this.settings[k] = val; this.emit('settings'); }
 
   undo() { const s = this.undoStack.pop(); if (!s) return; this.redoStack.push(this.snapshot()); this.restore(s); }
@@ -62,12 +93,12 @@ export class Store {
   get canRedo() { return this.redoStack.length > 0; }
 
   toJSON() { return exportScene(this.scene); }
-  loadScene(raw: Scene) { this.pushUndo(this.snapshot()); this.scene = clone(raw); this.selection = null; this.emit('scene'); this.persist(); }
+  loadScene(raw: Scene) { this.pushUndo(this.snapshot()); this.scene = clone(raw); this.selection = []; this.points = []; this.emit('scene'); this.persist(); }
 
   private snapshot() { return JSON.stringify(this.scene); }
   private restore(s: string) {
     this.scene = JSON.parse(s);
-    if (this.selection && !this.find(this.selection)) this.selection = null;
+    this.pruneSelection();
     this.emit('scene'); this.persist();
   }
   private pushUndo(s: string) {

@@ -26,6 +26,9 @@ então o que um humano faz com o mouse uma IA consegue fazer por texto, e vice-v
 | `insertPoint` | `id, after, at` | Inserir vértice depois do índice `after` |
 | `removePoint` | `id, index` | Remover vértice |
 | `bend` | `id, segment, control` | Curvar o segmento `i → i+1` (`null` = reta) |
+| `movePoints` | `points: [[id,i],...], dx, dy` | Move vários pontos juntos |
+| `removePoints` | `points: [[id,i],...]` | Remove vários pontos |
+| `connect` | `from: [id,i], to: [id,i], merge` | Conecta um ponto a outro; `merge` une duas linhas em uma |
 | `setRadius` | `id, radius` | Raio do círculo |
 | `duplicate` | `id, dx, dy` | Copiar |
 | `remove` / `clear` | `id` / nada | Apagar |

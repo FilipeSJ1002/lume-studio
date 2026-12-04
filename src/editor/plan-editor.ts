@@ -1,6 +1,7 @@
 /** Editor 2D (vista de planta): desenhar, selecionar e editar pontos. Só lê o Store e envia comandos. */
 import { type Vec2, v, add, sub, mul, dist, segDist, pointInPoly, quad, snapTo, lerp } from '../core/geometry';
-import type { Store } from '../core/store';
+import type { Store, PointRef } from '../core/store';
+import { PointsDrag, ShapesDrag, marqueeSelect, nearestVertex } from './selection-ops';
 import {
   type Shape, outline, worldPoints, segmentCount, ctrlWorld, segmentMid, segmentLength, toWorld, bounds,
 } from '../core/scene';
@@ -9,8 +10,10 @@ export type Tool = 'select' | 'pencil' | 'rect' | 'circle' | 'wall' | 'pan';
 type Handle = { kind: 'vert' | 'mid' | 'radius'; i: number; p: Vec2 };
 type Drag =
   | { type: 'pan'; sx: number; sy: number; vx: number; vy: number }
-  | { type: 'move'; id: string; last: Vec2 }
-  | { type: 'vert' | 'mid' | 'radius'; id: string; i: number }
+  | { type: 'shapes'; op: ShapesDrag }
+  | { type: 'points'; op: PointsDrag; grab: PointRef }
+  | { type: 'marquee'; a: Vec2; b: Vec2; additive: boolean }
+  | { type: 'mid' | 'radius'; id: string; i: number }
   | { type: 'rect' | 'circle'; a: Vec2; b: Vec2 };
 
 const ACCENT = '#3ddc84';
@@ -25,7 +28,7 @@ export class PlanEditor {
   private wallPts: Vec2[] | null = null;
   private drag: Drag | null = null;
   private hover: string | null = null;
-  private hoverH: Handle | null = null;
+  private hoverKey: string | null = null;
   private mouse: Vec2 = v(0, 0);
   private spaceDown = false;
   private raf = 0;
@@ -77,6 +80,15 @@ export class PlanEditor {
     for (let i = 0; i < segmentCount(s); i++) out.push({ kind: 'mid', i, p: segmentMid(s, i) });
     return out;
   }
+  /** Alça mais próxima entre todas as formas selecionadas. */
+  private handleAtAny(p: Vec2) {
+    let best: { h: Handle; s: Shape } | null = null, bd = 9 / this.view.z;
+    for (const s of this.store.selectedShapes)
+      for (const h of this.handles(s)) { const d = dist(h.p, p) - (h.kind === 'vert' ? 1e-3 : 0); if (d < bd) { bd = d; best = { h, s }; } }
+    return best;
+  }
+  /** Grade, ou vértice existente se estiver perto (para paredes conectarem). */
+  private snapOrVertex(p: Vec2) { return nearestVertex(this.store, p, new Set(), 12 / this.view.z)?.p ?? this.snap(p); }
   private handleAt(s: Shape, p: Vec2) {
     let best: Handle | null = null, bd = 9 / this.view.z;
     for (const h of this.handles(s)) { const d = dist(h.p, p); if (d < bd) { bd = d; best = h; } }
@@ -89,25 +101,45 @@ export class PlanEditor {
     c.addEventListener('contextmenu', e => e.preventDefault());
     c.addEventListener('pointerdown', e => {
       c.setPointerCapture(e.pointerId);
-      const p = this.evWorld(e);
+      const p = this.evWorld(e), ctrl = e.ctrlKey || e.metaKey;
       const tool = this.spaceDown || e.button === 1 ? 'pan' : this.tool;
       if (e.button === 2 && this.tool === 'wall') return this.finishWall();
+      if (e.button === 2) return;
       if (tool === 'pan') { this.drag = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: this.view.x, vy: this.view.y }; return; }
       if (tool === 'pencil') { this.stroke = [p]; return; }
       if (tool === 'wall') {
-        const q = this.snap(p);
+        const q = this.snapOrVertex(p);
         if (!this.wallPts) this.wallPts = [q];
         else if (dist(q, this.wallPts[0]) < 0.3 && this.wallPts.length > 2) return this.finishWall(true);
         else this.wallPts.push(q);
         return this.redraw();
       }
       if (tool === 'rect' || tool === 'circle') { const a = this.snap(p); this.drag = { type: tool, a, b: a }; return; }
-      // selecionar
-      const cur = st.selected, h = cur && this.handleAt(cur, p);
-      if (cur && h) { st.beginGesture(); this.drag = { type: h.kind, id: cur.id, i: h.i }; return; }
+
+      // ---- selecionar ----
+      const hh = this.handleAtAny(p);
+      if (hh) {
+        const { h, s } = hh;
+        if (h.kind === 'vert') {
+          const ref = { id: s.id, i: h.i };
+          if (ctrl) { st.togglePoint(ref); return; }
+          if (!st.isPointSelected(s.id, h.i)) st.select(st.selection, [ref]);
+          this.drag = { type: 'points', op: new PointsDrag(st, ref, st.points), grab: ref };
+          return;
+        }
+        st.beginGesture(); this.drag = { type: h.kind, id: s.id, i: h.i };
+        return;
+      }
       const s = this.shapeAt(p);
-      st.select(s?.id ?? null);
-      if (s) { st.beginGesture(); this.drag = { type: 'move', id: s.id, last: this.snap(p) }; }
+      if (s) {
+        if (ctrl) { st.toggle(s.id); return; }
+        if (!st.isSelected(s.id)) st.select(s.id);
+        else if (st.points.length) st.select(st.selection, []);
+        this.drag = { type: 'shapes', op: new ShapesDrag(st, [...st.selection], this.snap(p)) };
+        return;
+      }
+      const r = this.canvas.getBoundingClientRect(), a = v(e.clientX - r.left, e.clientY - r.top);
+      this.drag = { type: 'marquee', a, b: a, additive: ctrl };
     });
     c.addEventListener('pointermove', e => {
       const p = this.evWorld(e); this.mouse = p; this.onCursor(p);
@@ -116,9 +148,10 @@ export class PlanEditor {
       const d = this.drag;
       if (!d) {
         if (this.tool === 'select') {
-          const cur = st.selected, hh = cur ? this.handleAt(cur, p) : null, s = this.shapeAt(p);
-          c.style.cursor = hh ? (hh.kind === 'mid' ? 'grab' : 'move') : s ? 'pointer' : 'default';
-          if (s?.id !== this.hover || JSON.stringify(hh) !== JSON.stringify(this.hoverH)) { this.hover = s?.id ?? null; this.hoverH = hh; this.redraw(); }
+          const hh = this.handleAtAny(p), s = this.shapeAt(p);
+          c.style.cursor = hh ? (hh.h.kind === 'mid' ? 'grab' : 'move') : s ? 'pointer' : 'default';
+          const hk = hh ? `${hh.s.id}:${hh.h.kind}:${hh.h.i}` : null;
+          if (s?.id !== this.hover || hk !== this.hoverKey) { this.hover = s?.id ?? null; this.hoverKey = hk; this.redraw(); }
         }
         return;
       }
@@ -126,24 +159,21 @@ export class PlanEditor {
         switch (d.type) {
           case 'pan':
             this.view.x = d.vx - (e.clientX - d.sx) / this.view.z; this.view.y = d.vy - (e.clientY - d.sy) / this.view.z; return this.redraw();
-          case 'move': {
-            const q = this.snap(p), dx = q.x - d.last.x, dy = q.y - d.last.y;
-            if (dx || dy) { st.exec({ cmd: 'move', id: d.id, dx, dy }); d.last = q; }
-            return;
-          }
-          case 'vert': {
-            const s = st.find(d.id)!; let q = this.snap(p);
-            if (e.shiftKey) { // trava em 45° em relação ao vizinho
-              const n = s.points.length, nb = toWorld(s, s.points[d.i > 0 ? d.i - 1 : s.closed ? n - 1 : 1]);
+          case 'shapes': return d.op.update(this.snap(p));
+          case 'points': {
+            let q = this.snap(p);
+            const s = st.find(d.grab.id)!;
+            if (e.shiftKey && s.points.length > 1) { // trava em 45° em relação ao vizinho
+              const n = s.points.length, nb = toWorld(s, s.points[d.grab.i > 0 ? d.grab.i - 1 : s.closed ? n - 1 : 1]);
               const dd = sub(p, nb), a = Math.round(Math.atan2(dd.y, dd.x) / (Math.PI / 4)) * (Math.PI / 4), L = Math.hypot(dd.x, dd.y);
               q = add(nb, v(Math.cos(a) * L, Math.sin(a) * L));
             }
-            return void st.exec({ cmd: 'movePoint', id: d.id, index: d.i, to: q });
+            d.op.update(q, e.altKey ? 0 : 12 / this.view.z);
+            return this.redraw();
           }
           case 'mid': {
             const s = st.find(d.id)!, w = worldPoints(s), a = w[d.i], b = w[(d.i + 1) % w.length];
             const straight = segDist(p, a, b) < 5 / this.view.z;
-            // controle tal que a curva passe pelo mouse em t=0.5
             return void st.exec({ cmd: 'bend', id: d.id, segment: d.i, control: straight ? null : sub(mul(p, 2), mul(add(a, b), 0.5)) });
           }
           case 'radius': {
@@ -151,6 +181,7 @@ export class PlanEditor {
             if (st.settings.snap) r = Math.max(st.settings.gridStep, Math.round(r / st.settings.gridStep) * st.settings.gridStep);
             return void st.exec({ cmd: 'setRadius', id: d.id, radius: r });
           }
+          case 'marquee': { const r = c.getBoundingClientRect(); d.b = v(e.clientX - r.left, e.clientY - r.top); return this.redraw(); }
           case 'rect': case 'circle': d.b = this.snap(p); return this.redraw();
         }
       } catch (err) { this.onToast(String((err as Error).message)); }
@@ -167,7 +198,16 @@ export class PlanEditor {
       }
       const d = this.drag; this.drag = null;
       if (!d) return;
-      if (d.type === 'move' || d.type === 'vert' || d.type === 'mid' || d.type === 'radius') st.endGesture();
+      if (d.type === 'shapes') d.op.end();
+      if (d.type === 'points') { const hit = d.op.snapHit; d.op.end(); if (hit) this.onToast('Pontos conectados'); }
+      if (d.type === 'mid' || d.type === 'radius') st.endGesture();
+      if (d.type === 'marquee') {
+        if (Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) < 4) { if (!d.additive) st.select(null); }
+        else {
+          const n = marqueeSelect(st, { x0: d.a.x, y0: d.a.y, x1: d.b.x, y1: d.b.y }, p => this.toScreen(p), d.additive);
+          if (n.shapes) this.onToast(`${n.shapes} forma(s) · ${n.points} ponto(s)`);
+        }
+      }
       if (d.type === 'rect' && Math.abs(d.b.x - d.a.x) > 0.05 && Math.abs(d.b.y - d.a.y) > 0.05) {
         const [id] = st.exec({ cmd: 'rect', x: Math.min(d.a.x, d.b.x), y: Math.min(d.a.y, d.b.y), w: Math.abs(d.b.x - d.a.x), h: Math.abs(d.b.y - d.a.y), height: 0.2 });
         st.select(id);
@@ -229,8 +269,7 @@ export class PlanEditor {
     const { ctx, W, H } = this;
     ctx.fillStyle = '#0d0f10'; ctx.fillRect(0, 0, W, H);
     if (this.store.settings.grid) this.drawGrid();
-    const sel = this.store.selection;
-    for (const s of this.store.scene.shapes) this.drawShape(s, s.id === sel, s.id === this.hover);
+    for (const s of this.store.scene.shapes) this.drawShape(s, this.store.isSelected(s.id), s.id === this.hover);
     const d = this.drag;
     if (d?.type === 'rect') this.drawGhost([d.a, v(d.b.x, d.a.y), d.b, v(d.a.x, d.b.y)], true, `${Math.abs(d.b.x - d.a.x).toFixed(2)} × ${Math.abs(d.b.y - d.a.y).toFixed(2)} m`);
     if (d?.type === 'circle') {
@@ -246,8 +285,17 @@ export class PlanEditor {
       this.stroke.forEach((p, i) => { const q = this.toScreen(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
       ctx.stroke();
     }
-    const cur = this.store.selected;
-    if (cur && this.tool === 'select') this.drawHandles(cur);
+    if (this.tool === 'select') for (const s of this.store.selectedShapes) this.drawHandles(s);
+    if (d?.type === 'points' && d.op.snapHit) {
+      const q = this.toScreen(d.op.snapHit);
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(q.x, q.y, 11, 0, Math.PI * 2); ctx.stroke();
+      this.label(d.op.snapHit, 'conectar');
+    }
+    if (d?.type === 'marquee') {
+      const x = Math.min(d.a.x, d.b.x), y = Math.min(d.a.y, d.b.y), w = Math.abs(d.b.x - d.a.x), h = Math.abs(d.b.y - d.a.y);
+      ctx.fillStyle = 'rgba(61,220,132,.08)'; ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 1; ctx.setLineDash([4, 3]); ctx.strokeRect(x + 0.5, y + 0.5, w, h); ctx.setLineDash([]);
+    }
   }
 
   private drawGrid() {
@@ -294,16 +342,20 @@ export class PlanEditor {
   private drawHandles(s: Shape) {
     const { ctx } = this; ctx.lineWidth = 1.5; ctx.strokeStyle = ACCENT;
     for (const h of this.handles(s)) {
-      const q = this.toScreen(h.p), act = this.hoverH?.kind === h.kind && this.hoverH.i === h.i;
-      ctx.fillStyle = act ? ACCENT : h.kind === 'mid' && s.ctrl[h.i] ? '#1f5c3c' : '#0d0f10';
+      const q = this.toScreen(h.p), act = this.hoverKey === `${s.id}:${h.kind}:${h.i}`;
+      const picked = h.kind === 'vert' && this.store.isPointSelected(s.id, h.i);
+      ctx.fillStyle = act || picked ? ACCENT : h.kind === 'mid' && s.ctrl[h.i] ? '#1f5c3c' : '#0d0f10';
       ctx.beginPath();
       if (h.kind === 'vert') ctx.rect(q.x - 5, q.y - 5, 10, 10); else ctx.arc(q.x, q.y, h.kind === 'radius' ? 6 : 4.5, 0, Math.PI * 2);
       ctx.fill(); ctx.stroke();
     }
     const d = this.drag;
-    if (!d || (d.type !== 'vert' && d.type !== 'mid' && d.type !== 'radius')) return;
+    let segs: number[];
+    if (d?.type === 'points' && d.grab.id === s.id && d.op.refs.length <= 2) { const n = s.points.length; segs = [(d.grab.i - 1 + n) % n, d.grab.i]; }
+    else if ((d?.type === 'mid' || d?.type === 'radius') && d.id === s.id) segs = [d.i];
+    else return;
     if (s.kind === 'circle') return this.label(v(s.x, s.y), `r ${(s.radius * s.scale).toFixed(2)} m`);
-    const n = s.points.length, segs = d.type === 'vert' ? [(d.i - 1 + n) % n, d.i] : [d.i], w = worldPoints(s);
+    const n = s.points.length, w = worldPoints(s);
     for (const i of new Set(segs)) {
       if (i < 0 || i >= segmentCount(s)) continue;
       const a = w[i], b = w[(i + 1) % n];

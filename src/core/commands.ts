@@ -2,7 +2,7 @@
  * Sistema de comandos: a única forma de alterar a cena.
  * A interface, a API para IA e (futuramente) a colaboração usam os mesmos comandos.
  */
-import { type Vec2, v } from './geometry';
+import { type Vec2, v, add } from './geometry';
 import { type Scene, type Shape, createShape, toLocal, toWorld, worldPoints, clone } from './scene';
 import { recognize, type RecognizeOptions } from './recognize';
 
@@ -27,6 +27,9 @@ export type Command =
   | { cmd: 'bend'; id: string; segment: number; control: XY | null }
   | { cmd: 'setRadius'; id: string; radius: number }
   | { cmd: 'duplicate'; id: string; dx?: number; dy?: number }
+  | { cmd: 'movePoints'; points: [string, number][]; dx: number; dy: number }
+  | { cmd: 'removePoints'; points: [string, number][] }
+  | { cmd: 'connect'; from: [string, number]; to: [string, number]; merge?: boolean }
   | { cmd: 'remove'; id: string }
   | { cmd: 'clear' };
 
@@ -112,10 +115,63 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       const s = clone(find(c.id)); s.id = 's' + scene.nextId++; s.x += c.dx ?? 1; s.y += c.dy ?? 1;
       return push(s);
     }
+    case 'movePoints': {
+      const d = v(c.dx, c.dy);
+      for (const [id, i] of c.points) { const s = poly(id); checkIndex(s, i); s.points[i] = toLocal(s, add(toWorld(s, s.points[i]), d)); }
+      return c.points[0]?.[0] ?? null;
+    }
+    case 'removePoints': {
+      // remove do maior índice para o menor, por forma
+      const byShape = new Map<string, number[]>();
+      for (const [id, i] of c.points) byShape.set(id, [...(byShape.get(id) ?? []), i]);
+      for (const [id, idx] of byShape) {
+        const s = poly(id);
+        const sorted = [...new Set(idx)].sort((a, b) => b - a);
+        if (s.points.length - sorted.length < (s.closed ? 3 : 2)) {
+          scene.shapes = scene.shapes.filter(x => x.id !== id); // sobraria pouco: apaga a forma
+          continue;
+        }
+        for (const i of sorted) { checkIndex(s, i); s.points.splice(i, 1); s.ctrl.splice(i, 1); if (i > 0) s.ctrl[i - 1] = null; }
+      }
+      return null;
+    }
+    case 'connect': return connect(scene, c.from, c.to, !!c.merge);
     case 'remove': find(c.id); scene.shapes = scene.shapes.filter(s => s.id !== c.id); return c.id;
     case 'clear': scene.shapes = []; return null;
     default: throw new Error('comando desconhecido: ' + (c as { cmd: string }).cmd);
   }
+}
+/**
+ * Conecta o ponto `from` ao ponto `to` (move `from` até `to`).
+ * Com merge, se os dois forem pontas de linhas abertas de formas diferentes, vira uma linha só.
+ */
+function connect(scene: Scene, from: [string, number], to: [string, number], merge: boolean): string {
+  const A = scene.shapes.find(s => s.id === from[0]), B = scene.shapes.find(s => s.id === to[0]);
+  if (!A || !B) throw new Error('forma não encontrada');
+  if (A.kind !== 'poly' || B.kind !== 'poly') throw new Error('conexão só entre linhas/polígonos');
+  checkIndex(A, from[1]); checkIndex(B, to[1]);
+  A.points[from[1]] = toLocal(A, toWorld(B, B.points[to[1]]));
+  const isEnd = (s: Shape, i: number) => !s.closed && (i === 0 || i === s.points.length - 1);
+  if (!merge || A.id === B.id || !isEnd(A, from[1]) || !isEnd(B, to[1])) return A.id;
+
+  // linhas em coordenadas do mundo, com curvas, orientadas para A terminar e B começar no ponto de junção
+  const worldLine = (s: Shape, reverse: boolean) => {
+    const pts = worldPoints(s), ctrl = s.ctrl.slice(0, pts.length - 1).map(c => (c ? toWorld(s, c) : null));
+    return reverse ? { pts: pts.reverse(), ctrl: ctrl.reverse() } : { pts, ctrl };
+  };
+  const a = worldLine(A, from[1] === 0), b = worldLine(B, to[1] !== 0);
+  const pts = [...a.pts, ...b.pts.slice(1)], ctrl = [...a.ctrl, ...b.ctrl];
+  let closed = false;
+  if (pts.length > 3 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 1e-6) { pts.pop(); closed = true; }
+  const merged = createShape(scene, {
+    kind: 'poly', points: pts, ctrl, closed, name: B.name || A.name, color: B.color, thickness: B.thickness,
+    height: B.height, elevation: B.elevation, mode: closed ? 'walls' : B.mode,
+  });
+  merged.id = B.id;
+  const at = scene.shapes.indexOf(B);
+  scene.shapes = scene.shapes.filter(s => s !== A && s !== B);
+  scene.shapes.splice(Math.min(at, scene.shapes.length), 0, merged);
+  return merged.id;
 }
 function checkIndex(s: Shape, i: number) {
   if (!Number.isInteger(i) || i < 0 || i >= s.points.length) throw new Error(`índice de ponto inválido: ${i}`);

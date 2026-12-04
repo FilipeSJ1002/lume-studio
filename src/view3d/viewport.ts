@@ -14,9 +14,10 @@ export class Viewport3D {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(50, 1, 0.05, 2000);
   readonly controls: OrbitControls;
-  private content = new THREE.Group();
+  readonly content = new THREE.Group();
+  /** Chamado a cada quadro (usado pelo editor 3D para as alças). */
+  readonly onFrame: (() => void)[] = [];
   private grid: THREE.GridHelper;
-  private raycaster = new THREE.Raycaster();
   private dirty = true;
   private fitted = false;
 
@@ -53,7 +54,6 @@ export class Viewport3D {
 
     new ResizeObserver(() => this.resize()).observe(host);
     store.subscribe(() => { this.dirty = true; });
-    this.bindPick();
     this.loop();
   }
 
@@ -63,29 +63,15 @@ export class Viewport3D {
     this.renderer.setSize(w, h); this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
   }
 
-  private bindPick() {
-    let down: { x: number; y: number } | null = null;
-    const el = this.renderer.domElement;
-    el.addEventListener('pointerdown', e => (down = { x: e.clientX, y: e.clientY }));
-    el.addEventListener('pointerup', e => {
-      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
-      const r = el.getBoundingClientRect();
-      this.raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera);
-      const hit = this.raycaster.intersectObjects(this.content.children, false).find(i => i.object.userData.id);
-      this.store.select(hit?.object.userData.id ?? null);
-    });
-  }
-
   private rebuild() {
     for (const c of [...this.content.children]) {
       this.content.remove(c);
       c.traverse(o => { const m = o as THREE.Mesh; m.geometry?.dispose(); (m.material as THREE.Material | undefined)?.dispose?.(); });
     }
-    const sel = this.store.selection;
     for (const s of this.store.scene.shapes) {
       let geo: THREE.BufferGeometry;
       try { geo = buildGeometry(s); } catch { continue; }
-      const isSel = s.id === sel;
+      const isSel = this.store.isSelected(s.id);
       const mat = new THREE.MeshStandardMaterial({ color: s.color, roughness: 0.82, metalness: 0.02, emissive: isSel ? ACCENT : 0x000000, emissiveIntensity: isSel ? 0.18 : 0 });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.y = s.elevation; mesh.castShadow = mesh.receiveShadow = true;
@@ -96,6 +82,18 @@ export class Viewport3D {
     }
     this.grid.visible = this.store.settings.grid;
     if (!this.fitted && this.store.scene.shapes.length) { this.fit(); this.fitted = true; }
+  }
+
+  /** Ferramenta Selecionar: botão esquerdo fica para seleção; girar = botão direito. */
+  setSelectMode(on: boolean) {
+    this.controls.mouseButtons = on
+      ? { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE }
+      : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+  }
+
+  toClient(x: number, h: number, y: number) {
+    const q = new THREE.Vector3(x, h, y).project(this.camera), r = this.renderer.domElement.getBoundingClientRect();
+    return [r.left + (q.x + 1) / 2 * r.width, r.top + (1 - q.y) / 2 * r.height];
   }
 
   fit() {
@@ -113,6 +111,7 @@ export class Viewport3D {
     if (this.dirty) { this.rebuild(); this.dirty = false; }
     if (!this.host.clientWidth) return;
     this.controls.update();
+    this.onFrame.forEach(f => f());
     this.renderer.render(this.scene, this.camera);
   };
 
