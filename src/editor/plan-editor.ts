@@ -1,6 +1,7 @@
 /** Editor 2D (vista de planta): desenhar, selecionar e editar pontos. Só lê o Store e envia comandos. */
 import { type Vec2, v, add, sub, mul, dist, segDist, pointInPoly, quad, snapTo, lerp } from '../core/geometry';
 import type { Store, PointRef } from '../core/store';
+import { textureFor } from '../view3d/materials';
 import { PointsDrag, ShapesDrag, marqueeSelect, nearestVertex } from './selection-ops';
 import {
   type Shape, levelOf, outline, worldPoints, segmentCount, ctrlWorld, segmentMid, segmentLength, toWorld, bounds,
@@ -332,7 +333,14 @@ export class PlanEditor {
   private drawShape(s: Shape, sel: boolean, hov: boolean) {
     const { ctx } = this; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     this.tracePath(s);
-    if (s.closed && s.mode === 'solid') { ctx.fillStyle = s.color + '26'; ctx.fill(); }
+    if (s.closed && s.mode === 'solid') {
+      if (s.material !== 'flat') { // mostra o material na planta, na escala real
+        const t = textureFor(s, 128), pat = ctx.createPattern(t.color, 'repeat')!;
+        const k = (t.tex.tile * this.view.z) / t.tex.size, o = this.toScreen(v(0, 0));
+        pat.setTransform(new DOMMatrix([k, 0, 0, k, o.x, o.y]));
+        ctx.save(); ctx.globalAlpha *= 0.55; ctx.fillStyle = pat; ctx.fill(); ctx.restore();
+      } else { ctx.fillStyle = s.color + '26'; ctx.fill(); }
+    }
     ctx.strokeStyle = s.color; ctx.lineWidth = Math.max(1.5, s.thickness * this.view.z); ctx.stroke();
     if (sel || hov) { this.tracePath(s); ctx.strokeStyle = sel ? ACCENT : 'rgba(61,220,132,.5)'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]); ctx.stroke(); ctx.setLineDash([]); }
   }

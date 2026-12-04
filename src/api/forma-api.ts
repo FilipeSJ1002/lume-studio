@@ -27,15 +27,20 @@ export const API_SPEC = {
     setRadius: { id: 'string', radius: 'number' },
     duplicate: { id: 'string', dx: 'number', dy: 'number' },
     remove: { id: 'string' },
+    addLevel: { name: 'texto', elevation: 'altura do piso (padrão: 3 m acima do mais alto)' },
+    updateLevel: { id: 'string', name: 'texto', elevation: 'number', visible: 'bool', locked: 'bool' },
+    removeLevel: { id: 'string (apaga as formas do andar)' },
     clear: {},
   },
   style: {
     name: 'texto', color: '#rrggbb', thickness: 'espessura da parede/linha (m)', height: 'altura 3D (m)',
-    elevation: 'base 3D (m)', rotation: 'graus', scale: 'fator', mode: "'solid' (bloco) | 'walls' (só paredes do contorno)",
+    elevation: 'base 3D (m), relativa ao andar', rotation: 'graus', scale: 'fator', mode: "'solid' (bloco) | 'walls' (só paredes do contorno)",
+    level: 'id do andar (padrão: andar ativo)', material: "'flat' | 'concrete' | 'brick' | 'stone' | 'wood' | 'tiles' | 'metal' | 'ground'",
+    variation: 'variação de pigmento 0..1', wear: 'desgaste/sujeira 0..1',
   },
   example: [
-    { cmd: 'rect', x: 0, y: 0, w: 10, h: 8, height: 0.2, color: '#8a939a', name: 'piso' },
-    { cmd: 'wall', points: [[0, 0], [10, 0], [10, 8], [0, 8]], closed: true, height: 3, thickness: 0.2, color: '#e6e8ea', name: 'paredes' },
+    { cmd: 'rect', x: 0, y: 0, w: 10, h: 8, height: 0.2, material: 'tiles', color: '#d9d6cf', name: 'piso' },
+    { cmd: 'wall', points: [[0, 0], [10, 0], [10, 8], [0, 8]], closed: true, height: 3, thickness: 0.2, material: 'brick', color: '#a5532f', variation: 0.6, wear: 0.3, name: 'paredes' },
     { cmd: 'add', shape: 'circle', center: [5, 4], radius: 0.4, height: 3, color: '#c9a27e', name: 'coluna' },
   ],
 };

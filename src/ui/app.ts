@@ -3,7 +3,8 @@ import './styles.css';
 import { icons } from './icons';
 import type { Store } from '../core/store';
 import type { Command } from '../core/commands';
-import type { Shape } from '../core/scene';
+import { type Shape, type MaterialKind, MATERIALS } from '../core/scene';
+import { textureFor } from '../view3d/materials';
 import { PlanEditor, type Tool } from '../editor/plan-editor';
 import { Viewport3D } from '../view3d/viewport';
 import { Editor3D } from '../view3d/editor3d';
@@ -11,6 +12,9 @@ import { API_SPEC, createApi } from '../api/forma-api';
 import { connectInfo, connectSelected, deleteSelection, duplicateSelection } from '../editor/selection-ops';
 
 const PALETTE = ['#3ddc84', '#e6e8ea', '#8a939a', '#4b5258', '#4aa3ff', '#ffb547', '#ff5d6c', '#b57bff', '#c9a27e', '#7a5c3e'];
+const MAT_NAMES: Record<MaterialKind, string> = { flat: 'Liso', concrete: 'Concreto', brick: 'Tijolo', stone: 'Pedra', wood: 'Madeira', tiles: 'Cerâmica', metal: 'Metal', ground: 'Terreno' };
+/** Cor sugerida ao escolher um material. */
+const SUGGESTED: Record<MaterialKind, string> = { flat: '#e6e8ea', concrete: '#9a9a96', brick: '#a5532f', stone: '#8b867c', wood: '#9b6b43', tiles: '#d9d6cf', metal: '#8e979e', ground: '#6f7d45' };
 const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: 'select', label: 'Selecionar e editar', key: 'V' },
   { id: 'pencil', label: 'Lápis inteligente', key: 'D' },
@@ -149,6 +153,14 @@ export function mountApp(root: HTMLElement, store: Store) {
   const FMT: Record<string, (n: number) => string> = {
     thickness: n => n.toFixed(2) + ' m', height: n => n.toFixed(2) + ' m', elevation: n => n.toFixed(2) + ' m',
     rotation: n => n + '°', scale: n => Math.round(n * 100) + '%',
+    variation: n => Math.round(n * 100) + '%', wear: n => Math.round(n * 100) + '%',
+  };
+  const matButtons = (list: Shape[]) => {
+    const cur = list.every(x => x.material === list[0].material) ? list[0].material : null;
+    return MATERIALS.map(m => {
+      const thumb = textureFor({ material: m, color: m === 'flat' ? list[0].color : SUGGESTED[m], variation: 0.5, wear: 0 }, 64).color.toDataURL();
+      return `<button class="mat ${m === cur ? 'on' : ''}" data-mat="${m}" title="${MAT_NAMES[m]}"><img src="${thumb}" alt=""><span>${MAT_NAMES[m]}</span></button>`;
+    }).join('');
   };
 
   const renderProps = () => {
@@ -175,6 +187,9 @@ export function mountApp(root: HTMLElement, store: Store) {
       ${multi ? '' : `<div class="row"><input type="text" id="pName" placeholder="Nome (ex.: parede norte)" value="${esc(s.name)}"></div>`}
       <div class="row"><label>Cor ${mixed('color') ? '<span>vários</span>' : ''}</label><div class="swatches">${swatches(mixed('color') ? '' : s.color)}</div></div>
       ${allClosed ? `<div class="row"><label>Tipo 3D</label><div class="seg" id="pMode"><button data-m="solid" class="${!mixed('mode') && s.mode === 'solid' ? 'on' : ''}">Bloco</button><button data-m="walls" class="${!mixed('mode') && s.mode === 'walls' ? 'on' : ''}">Paredes</button></div></div>` : ''}
+      <div class="row"><label>Material</label><div class="mats">${matButtons(list)}</div></div>
+      ${list.some(x => x.material !== 'flat') ? slider('variation', 'Variação de pigmento', 0, 1, 0.05, s.variation, FMT.variation) : ''}
+      ${slider('wear', 'Desgaste / sujeira', 0, 1, 0.05, s.wear, FMT.wear)}
       ${slider('height', 'Altura', 0.05, 12, 0.05, s.height, FMT.height)}
       ${slider('thickness', s.closed && s.mode === 'solid' && !multi ? 'Contorno' : 'Espessura', 0.05, 2, 0.05, s.thickness, FMT.thickness)}
       ${slider('elevation', 'Elevação', 0, 12, 0.05, s.elevation, FMT.elevation)}
@@ -197,6 +212,12 @@ export function mountApp(root: HTMLElement, store: Store) {
     el.querySelectorAll<HTMLElement>('.sw').forEach(d => (d.onclick = () => updAll({ color: d.dataset.c })));
     $<HTMLInputElement>('pColor').onchange = e => updAll({ color: (e.target as HTMLInputElement).value });
     if (!multi) $<HTMLInputElement>('pName').onchange = e => updAll({ name: (e.target as HTMLInputElement).value });
+    el.querySelectorAll<HTMLElement>('.mat').forEach(b => (b.onclick = () => {
+      const m = b.dataset.mat as MaterialKind;
+      // troca também a cor se ela ainda for a padrão/sugerida (tijolo fica cor de tijolo); cor escolhida pelo usuário é mantida
+      const auto = new Set(['#3ddc84', ...Object.values(SUGGESTED)]);
+      safe(() => store.exec(list.map(x => ({ cmd: 'update', id: x.id, material: m, ...(auto.has(x.color) && m !== 'flat' ? { color: SUGGESTED[m] } : {}) }) as Command)));
+    }));
     el.querySelectorAll<HTMLElement>('#pMode button').forEach(b => (b.onclick = () => updAll({ mode: b.dataset.m })));
     el.querySelectorAll<HTMLInputElement>('input[data-k]').forEach(inp => {
       const k = inp.dataset.k as keyof Shape;
@@ -211,7 +232,8 @@ export function mountApp(root: HTMLElement, store: Store) {
           const b0 = base.get(x.id) ?? (x[k] as number);
           let val = multi ? b0 + delta : +inp.value;
           if (k === 'scale' && multi) val = b0 * (+inp.value / (start || 1));
-          if (k !== 'rotation' && k !== 'elevation') val = Math.max(0.05, val);
+          if (k === 'variation' || k === 'wear') val = Math.max(0, Math.min(1, val));
+          else if (k !== 'rotation' && k !== 'elevation') val = Math.max(0.05, val);
           if (k === 'elevation') val = Math.max(0, val);
           return { cmd: 'update', id: x.id, [k]: Math.round(val * 1000) / 1000 } as Command;
         })));

@@ -76,3 +76,8 @@ footer .k{color:var(--accent)}
 .lv button.off{color:var(--muted)}
 .lv input{background:var(--bg);border:1px solid var(--accent-d);color:var(--text);border-radius:5px;padding:2px 6px;font:inherit;width:100%}
 .mini{padding:3px 8px;font-size:12px}
+.mats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.mat{flex-direction:column;gap:3px;padding:4px;font-size:10.5px;color:var(--muted)}
+.mat img{width:100%;aspect-ratio:1;border-radius:5px;display:block;image-rendering:auto}
+.mat.on{color:var(--accent)}
+.mat span{overflow:hidden;text-overflow:ellipsis;max-width:100%}

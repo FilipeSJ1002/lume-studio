@@ -6,6 +6,7 @@ import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js';
 import type { Store } from '../core/store';
 import { bounds, baseY, levelOf } from '../core/scene';
 import { buildGeometry } from './mesh-builder';
+import { materialFor } from './materials';
 
 const ACCENT = 0x3ddc84;
 
@@ -73,7 +74,7 @@ export class Viewport3D {
       let geo: THREE.BufferGeometry;
       try { geo = buildGeometry(s); } catch { continue; }
       const isSel = this.store.isSelected(s.id);
-      const mat = new THREE.MeshStandardMaterial({ color: s.color, roughness: 0.82, metalness: 0.02, emissive: isSel ? ACCENT : 0x000000, emissiveIntensity: isSel ? 0.18 : 0 });
+      const mat = materialFor(s, isSel);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.y = baseY(this.store.scene, s); mesh.castShadow = mesh.receiveShadow = true;
       mesh.userData = { id: s.id }; mesh.name = s.name || s.id;
@@ -123,7 +124,7 @@ export class Viewport3D {
   private exportGroup() {
     const g = this.content.clone(true);
     g.traverse(o => { o.children.filter(c => c.name === '__edges').forEach(c => o.remove(c)); });
-    g.children.forEach(m => { const mat = ((m as THREE.Mesh).material as THREE.MeshStandardMaterial).clone(); mat.emissive.set(0); (m as THREE.Mesh).material = mat; });
+    g.children.forEach(m => { const mat = ((m as THREE.Mesh).material as THREE.MeshStandardMaterial).clone(); mat.emissive.set(0); (m as THREE.Mesh).material = mat; (mat as THREE.MeshStandardMaterial).bumpMap = null; });
     g.name = 'FormaScene';
     return g;
   }

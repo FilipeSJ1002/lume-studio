@@ -22,7 +22,10 @@ export function buildGeometry(s: Shape): THREE.BufferGeometry {
       g.rotateX(-Math.PI / 2); g.translate(s.x, 0, s.y);
       return g;
     }
-    const g = new THREE.CylinderGeometry(s.radius * s.scale, s.radius * s.scale, h, 64);
+    const r = s.radius * s.scale, g = new THREE.CylinderGeometry(r, r, h, 64);
+    // UV em metros (como nas extrusões), para a textura ter a escala certa
+    const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2 * Math.PI * r, uv.getY(i) * h);
     g.translate(s.x, h / 2, s.y);
     return g;
   }

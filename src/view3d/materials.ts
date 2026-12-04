@@ -1,0 +1,55 @@
+/** Materiais Three.js a partir dos parâmetros da forma, com cache de texturas. */
+import * as THREE from 'three';
+import { generateTexture, type TexResult } from '../core/texgen';
+import type { Shape } from '../core/scene';
+
+interface TexEntry { tex: TexResult; color: HTMLCanvasElement; bump: HTMLCanvasElement }
+const cache = new Map<string, TexEntry>();
+const q = (n: number) => Math.round(n * 20) / 20; // passos de 0,05 para reaproveitar texturas
+
+function toCanvas(size: number, data: Uint8ClampedArray, gray: boolean) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const img = new ImageData(size, size);
+  if (gray) for (let i = 0; i < size * size; i++) { img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = data[i]; img.data[i * 4 + 3] = 255; }
+  else img.data.set(data);
+  c.getContext('2d')!.putImageData(img, 0, 0);
+  return c;
+}
+
+/** Canvas da textura (usado no 3D e como padrão de preenchimento na planta 2D). */
+export function textureFor(s: Pick<Shape, 'material' | 'color' | 'variation' | 'wear'>, size = 256): TexEntry {
+  const key = `${s.material}|${s.color}|${q(s.variation)}|${q(s.wear)}|${size}`;
+  let e = cache.get(key);
+  if (!e) {
+    const tex = generateTexture({ kind: s.material, color: s.color, variation: q(s.variation), wear: q(s.wear), size });
+    e = { tex, color: toCanvas(size, tex.rgba, false), bump: toCanvas(size, tex.bump, true) };
+    cache.set(key, e);
+    if (cache.size > 120) cache.delete(cache.keys().next().value!);
+  }
+  return e;
+}
+
+const threeTex = new WeakMap<HTMLCanvasElement, THREE.CanvasTexture>();
+function asTexture(c: HTMLCanvasElement, tile: number, srgb: boolean) {
+  let t = threeTex.get(c);
+  if (!t) {
+    t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(1 / tile, 1 / tile);
+    t.anisotropy = 8;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    threeTex.set(c, t);
+  }
+  return t;
+}
+
+export function materialFor(s: Shape, selected: boolean): THREE.MeshStandardMaterial {
+  const emissive = selected ? 0x3ddc84 : 0x000000, emissiveIntensity = selected ? (s.material === 'flat' ? 0.16 : 0.06) : 0;
+  if (s.material === 'flat' && s.wear < 0.01)
+    return new THREE.MeshStandardMaterial({ color: s.color, roughness: 0.82, metalness: 0.02, emissive, emissiveIntensity });
+  const e = textureFor(s);
+  return new THREE.MeshStandardMaterial({
+    map: asTexture(e.color, e.tex.tile, true), bumpMap: asTexture(e.bump, e.tex.tile, false), bumpScale: 1.2,
+    roughness: e.tex.roughness, metalness: e.tex.metalness, emissive, emissiveIntensity, name: `${s.material}`,
+  });
+}
