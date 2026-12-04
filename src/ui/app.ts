@@ -3,18 +3,19 @@ import './styles.css';
 import { icons } from './icons';
 import type { Store } from '../core/store';
 import type { Command } from '../core/commands';
-import { type Shape, type MaterialKind, MATERIALS } from '../core/scene';
+import { type Shape, type MaterialKind, MATERIALS, MATERIAL_COLORS } from '../core/scene';
 import { textureFor } from '../view3d/materials';
 import { PlanEditor, type Tool } from '../editor/plan-editor';
 import { Viewport3D } from '../view3d/viewport';
 import { Editor3D } from '../view3d/editor3d';
 import { API_SPEC, createApi } from '../api/forma-api';
+import { parseProject } from '../core/project';
 import { connectInfo, connectSelected, deleteSelection, duplicateSelection } from '../editor/selection-ops';
 
 const PALETTE = ['#3ddc84', '#e6e8ea', '#8a939a', '#4b5258', '#4aa3ff', '#ffb547', '#ff5d6c', '#b57bff', '#c9a27e', '#7a5c3e'];
 const MAT_NAMES: Record<MaterialKind, string> = { flat: 'Liso', concrete: 'Concreto', brick: 'Tijolo', stone: 'Pedra', wood: 'Madeira', tiles: 'Cerâmica', metal: 'Metal', ground: 'Terreno' };
 /** Cor sugerida ao escolher um material. */
-const SUGGESTED: Record<MaterialKind, string> = { flat: '#e6e8ea', concrete: '#9a9a96', brick: '#a5532f', stone: '#8b867c', wood: '#9b6b43', tiles: '#d9d6cf', metal: '#8e979e', ground: '#6f7d45' };
+const SUGGESTED = MATERIAL_COLORS;
 const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: 'select', label: 'Selecionar e editar', key: 'V' },
   { id: 'pencil', label: 'Lápis inteligente', key: 'D' },
@@ -41,6 +42,8 @@ export function mountApp(root: HTMLElement, store: Store) {
       <button data-v="2d" title="Planta (1)">2D</button><button data-v="split" title="Dividido (2)">Dividido</button><button data-v="3d" title="3D (3)">3D</button>
     </div>
     <div class="spacer"></div>
+    <button id="bOpen" title="Abrir projeto (.json)">${icons.open}Abrir</button>
+    <input type="file" id="fOpen" accept=".json,application/json" hidden>
     <button id="bAI" title="Comandos para IA">${icons.ai}IA</button>
     <button id="bClear" title="Limpar tudo">${icons.trash}</button>
     <button id="bExport" class="primary">${icons.download}Exportar</button>
@@ -66,7 +69,7 @@ export function mountApp(root: HTMLElement, store: Store) {
   <div class="pop" id="exp">
     <button data-exp="glb">glTF binário <small>.glb</small></button>
     <button data-exp="obj">OBJ <small>.obj</small></button>
-    <button data-exp="json">Projeto Forma <small>.json</small></button>
+    <button data-exp="json">Projeto Forma <small>.forma.json</small></button>
     <button data-exp="copy">Copiar JSON da cena</button>
   </div>
   <div id="toast"></div>`;
@@ -139,10 +142,25 @@ export function mountApp(root: HTMLElement, store: Store) {
       const k = b.dataset.exp;
       if (k === 'glb') { download(await view3d.exportGLB(), 'forma-cena.glb', 'model/gltf-binary'); toast('GLB exportado'); }
       if (k === 'obj') { download(view3d.exportOBJ(), 'forma-cena.obj', 'text/plain'); toast('OBJ exportado'); }
-      if (k === 'json') { download(JSON.stringify(store.toJSON(), null, 2), 'forma-projeto.json', 'application/json'); toast('Projeto salvo'); }
+      if (k === 'json') { download(JSON.stringify(store.toProject()), 'projeto.forma.json', 'application/json'); toast('Projeto salvo'); }
       if (k === 'copy') { await navigator.clipboard.writeText(JSON.stringify(store.toJSON(), null, 2)); toast('JSON copiado'); }
     } catch (e) { toast('Falhou: ' + (e as Error).message); }
   }));
+
+  $('bOpen').onclick = () => $<HTMLInputElement>('fOpen').click();
+  $<HTMLInputElement>('fOpen').onchange = async e => {
+    const f = (e.target as HTMLInputElement).files?.[0]; if (!f) return;
+    try { store.loadScene(parseProject(JSON.parse(await f.text()))); plan.fit(); view3d.fit(); toast(`Projeto aberto: ${f.name}`); }
+    catch (err) { toast('Não foi possível abrir: ' + (err as Error).message); }
+    (e.target as HTMLInputElement).value = '';
+  };
+  // arrastar e soltar um arquivo de projeto na janela
+  addEventListener('dragover', e => e.preventDefault());
+  addEventListener('drop', async e => {
+    e.preventDefault(); const f = e.dataTransfer?.files[0]; if (!f) return;
+    try { store.loadScene(parseProject(JSON.parse(await f.text()))); plan.fit(); view3d.fit(); toast(`Projeto aberto: ${f.name}`); }
+    catch (err) { toast('Não foi possível abrir: ' + (err as Error).message); }
+  });
 
   // ----- painel de propriedades -----
   const swatches = (cur: string) =>

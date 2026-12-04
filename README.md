@@ -9,6 +9,7 @@ npm install
 npm run dev      # abre em http://localhost:5173
 npm test         # testes automáticos
 npm run build    # versão de produção em dist/
+npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 ```
 
 ## O que já faz
@@ -20,7 +21,11 @@ npm run build    # versão de produção em dist/
 - **Edição por pontos**: arrastar pontas, puxar o meio para curvar, inserir e remover pontos, medidas ao vivo.
 - **3D ao vivo**: altura, elevação, bloco ou paredes, sombras, câmera orbital e clique para selecionar.
 - **Vistas**: 2D, Dividido e 3D (teclas 1, 2 e 3).
-- **Exportação**: glTF (.glb), OBJ e projeto JSON.
+- **Andares**: vários níveis com altura de piso, ocultar/travar, mover seleção entre andares (PageUp/PageDown).
+- **Materiais procedurais**: concreto, tijolo, pedra, madeira, cerâmica, metal e terreno, com variação de pigmento por peça e desgaste/sujeira. Texturas sem emenda, em escala real.
+- **Projetos**: salvar/abrir (`.forma.json`), arrastar arquivo para a janela.
+- **Exportação**: glTF (.glb, com texturas), OBJ e projeto.
+- **Servidor MCP**: IAs modelam direto no Forma ([docs/MCP.md](docs/MCP.md)).
 - **API para IA**: veja [docs/AI_API.md](docs/AI_API.md).
 
 ## Arquitetura
@@ -30,6 +35,7 @@ src/
   editor/    # editor 2D de planta (canvas)
   view3d/    # vista 3D (Three.js) e conversão forma → malha
   api/       # window.Forma: API para IAs e automação
+mcp/         # servidor MCP (Node) usando o mesmo núcleo
   ui/        # barras, painel de propriedades, estilos
 tests/       # testes do núcleo (vitest)
 ```
@@ -50,7 +56,8 @@ o que dá desfazer/refazer, validação e lotes atômicos de graça, e prepara o
 | 3D: botão direito | Girar câmera | 3D: Shift+direito | Mover câmera |
 
 ## Roteiro
-1. ~~Desenho inteligente 2D~~ · ~~Edição de pontos~~ · ~~3D e exportação~~
-2. Edição direta no 3D (alças na vista 3D) e camadas/andares
-3. Texturas e materiais procedurais (variação de pigmento, desgaste, sujeira)
-4. Servidor MCP para IAs · app desktop (Tauri) · contas e planos
+1. ~~Desenho inteligente 2D~~ · ~~Edição de pontos~~ · ~~3D e exportação~~ · ~~Seleção múltipla e conexões~~ · ~~Edição no 3D~~
+2. ~~Andares~~ · ~~Materiais procedurais~~ · ~~Servidor MCP~~
+3. Aberturas (portas e janelas nas paredes), escadas e rampas entre andares, telhados
+4. Biblioteca de peças reutilizáveis (prefabs) e pintura de textura por face
+5. App desktop (Tauri), MCP remoto, contas e planos

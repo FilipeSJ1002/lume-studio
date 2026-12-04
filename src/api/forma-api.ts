@@ -5,6 +5,7 @@
 import type { Store } from '../core/store';
 import type { Command } from '../core/commands';
 import type { Viewport3D } from '../view3d/viewport';
+import { parseProject, summarize } from '../core/project';
 
 export const API_SPEC = {
   name: 'Forma', version: '0.2',
@@ -52,9 +53,13 @@ export function createApi(store: Store, view3d: Viewport3D) {
     run,
     getScene: () => store.toJSON(),
     /** Substitui a cena por um JSON no formato de getScene(). */
-    loadScene(json: { shapes: Record<string, unknown>[] }) {
-      store.exec([{ cmd: 'clear' }, ...json.shapes.map(s => ({ ...s, cmd: 'add' }) as unknown as Command)]);
-    },
+    loadScene(json: unknown) { store.loadScene(parseProject(json)); },
+    /** Projeto completo no formato interno (sem perdas). */
+    getProject: () => store.toProject(),
+    /** Resumo legível da cena. */
+    summary: () => summarize(store.scene),
+    /** Andar onde formas novas são criadas. */
+    setActiveLevel: (id: string) => store.setActiveLevel(id),
     /** Seleciona formas (e opcionalmente pontos [[id, índice], ...]). */
     select: (ids: string | string[] | null, points: [string, number][] = []) => store.select(ids, points.map(([id, i]) => ({ id, i }))),
     undo: () => store.undo(),

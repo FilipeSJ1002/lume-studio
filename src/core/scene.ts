@@ -3,6 +3,10 @@ import { type Vec2, v, add, sub, mul, centroid, quad, dist } from './geometry';
 export type ShapeKind = 'poly' | 'circle';
 export const MATERIALS = ['flat', 'concrete', 'brick', 'stone', 'wood', 'tiles', 'metal', 'ground'] as const;
 export type MaterialKind = typeof MATERIALS[number];
+/** Cor natural de cada material (usada quando nenhuma cor é indicada). */
+export const MATERIAL_COLORS: Record<MaterialKind, string> = {
+  flat: '#e6e8ea', concrete: '#9a9a96', brick: '#a5532f', stone: '#8b867c', wood: '#9b6b43', tiles: '#d9d6cf', metal: '#8e979e', ground: '#6f7d45',
+};
 
 /** Andar / camada. Formas de um andar ficam apoiadas na elevação dele. */
 export interface Level {
@@ -82,7 +86,7 @@ export function createShape(scene: Scene, o: ShapeInit): Shape {
     id: 's' + scene.nextId++, name: o.name ?? '', kind: o.kind, closed: !!o.closed,
     points: [], ctrl: [], radius: 0, x: 0, y: 0,
     rotation: o.rotation ?? 0, scale: o.scale ?? 1,
-    color: o.color ?? DEFAULT_STYLE.color, thickness: o.thickness ?? DEFAULT_STYLE.thickness,
+    color: o.color ?? (o.material && o.material !== 'flat' ? MATERIAL_COLORS[o.material] : DEFAULT_STYLE.color), thickness: o.thickness ?? DEFAULT_STYLE.thickness,
     height: o.height ?? (o.closed || o.kind === 'circle' ? 0.2 : DEFAULT_STYLE.height),
     elevation: o.elevation ?? 0, mode: o.mode ?? 'solid',
     level: o.level ?? scene.levels[0].id, material: o.material ?? 'flat', variation: o.variation ?? 0.35, wear: o.wear ?? 0,
