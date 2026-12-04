@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import type { Store, PointRef } from '../core/store';
 import type { Command } from '../core/commands';
 import { type Vec2, v, add, sub, mul, dist, segDist, snapTo, centroid } from '../core/geometry';
-import { type Shape, worldPoints, segmentCount, segmentMid, toWorld, ctrlWorld } from '../core/scene';
+import { type Shape, baseY, worldPoints, segmentCount, segmentMid, toWorld, ctrlWorld } from '../core/scene';
 import { quad } from '../core/geometry';
 import { PointsDrag, ShapesDrag, marqueeSelect } from '../editor/selection-ops';
 import type { Viewport3D } from './viewport';
@@ -59,7 +59,8 @@ export class Editor3D {
       const h = new THREE.Mesh(geo, m); h.position.copy(p); h.userData = data; h.renderOrder = 999; this.handles.add(h);
     };
     for (const s of this.store.selectedShapes) {
-      const y = s.elevation, top = s.elevation + s.height;
+      if (!this.store.editable3D(s)) continue;
+      const y = baseY(this.store.scene, s), top = y + s.height;
       if (s.kind === 'poly') {
         worldPoints(s).forEach((p, i) =>
           add3(GEOS.vert, this.store.isPointSelected(s.id, i) ? MATS.picked : MATS.vert, new THREE.Vector3(p.x, y, p.y), { kind: 'vert', id: s.id, i }));
@@ -111,7 +112,7 @@ export class Editor3D {
   }
   private pickShape(e: MouseEvent) {
     this.raycaster.setFromCamera(this.ndc(e), this.vp.camera);
-    const hit = this.raycaster.intersectObjects(this.vp.content.children, false).find(i => i.object.userData.id);
+    const hit = this.raycaster.intersectObjects(this.vp.content.children, false).find(i => { const s = this.store.find(i.object.userData.id); return s && this.store.editable3D(s); });
     return hit ? { id: hit.object.userData.id as string, point: hit.point } : null;
   }
 
@@ -136,20 +137,22 @@ export class Editor3D {
         const ref: PointRef = { id: h.id, i: h.i };
         if (ctrl) return st.togglePoint(ref);
         if (!st.isPointSelected(h.id, h.i)) st.select(st.selection, [ref]);
-        this.drag = { type: 'points', op: new PointsDrag(st, ref, st.points), plane: s.elevation };
+        this.drag = { type: 'points', op: new PointsDrag(st, ref, st.points), plane: baseY(st.scene, s) };
       } else if (h.kind === 'height') {
-        const top = new THREE.Vector3(...((): [number, number, number] => { const c = s.kind === 'circle' ? v(s.x, s.y) : centroid(worldPoints(s)); return [c.x, s.elevation + s.height, c.y]; })());
+        const top = new THREE.Vector3(...((): [number, number, number] => { const c = s.kind === 'circle' ? v(s.x, s.y) : centroid(worldPoints(s)); return [c.x, baseY(st.scene, s) + s.height, c.y]; })());
         st.beginGesture();
         this.drag = { type: 'height', base: new Map(st.selectedShapes.map(x => [x.id, x.height])), startY: top.y, anchor: top };
       } else {
         st.beginGesture();
-        this.drag = { type: h.kind, id: h.id, i: h.i, plane: s.elevation };
+        this.drag = { type: h.kind, id: h.id, i: h.i, plane: baseY(st.scene, s) };
       }
       return;
     }
     const hit = this.pickShape(e);
     if (hit) {
       take();
+      const hs = st.find(hit.id)!;
+      if (hs.level !== st.activeLevel && !ctrl) st.setActiveLevel(hs.level);
       if (ctrl) return st.toggle(hit.id);
       if (!st.isSelected(hit.id)) st.select(hit.id); else if (st.points.length) st.select(st.selection, []);
       const plane = hit.point.y;
@@ -219,7 +222,7 @@ export class Editor3D {
       this.box.style.display = 'none';
       if (Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) < 4) { if (!d.additive) this.store.select(null); return; }
       const n = marqueeSelect(this.store, { x0: d.a.x, y0: d.a.y, x1: d.b.x, y1: d.b.y },
-        (p: Vec2, s: Shape) => this.toScreen(new THREE.Vector3(p.x, s.elevation, p.y)), d.additive);
+        (p: Vec2, s: Shape) => this.toScreen(new THREE.Vector3(p.x, baseY(this.store.scene, s), p.y)), d.additive, s => this.store.editable3D(s));
       if (n.shapes) this.toast(`${n.shapes} forma(s) · ${n.points} ponto(s)`);
     }
   }
@@ -231,8 +234,8 @@ export class Editor3D {
       if (h?.kind === 'vert') { st.exec({ cmd: 'removePoint', id: h.id, index: h.i }); return this.toast('Ponto removido'); }
       if (h?.kind === 'mid' && st.find(h.id)!.ctrl[h.i]) { st.exec({ cmd: 'bend', id: h.id, segment: h.i, control: null }); return this.toast('Curva desfeita (reta)'); }
       const s = st.selected; if (!s || s.kind !== 'poly') return;
-      const p = this.planePoint(e, s.elevation); if (!p) return;
-      const w = worldPoints(s); let bi = -1, bd = s.thickness / 2 + this.worldTol(p, s.elevation) * 0.5;
+      const by = baseY(st.scene, s), p = this.planePoint(e, by); if (!p) return;
+      const w = worldPoints(s); let bi = -1, bd = s.thickness / 2 + this.worldTol(p, by) * 0.5;
       for (let i = 0; i < segmentCount(s); i++) {
         const a = w[i], b = w[(i + 1) % w.length], c = ctrlWorld(s, i);
         const dd = c ? Math.min(...Array.from({ length: 17 }, (_, k) => dist(p, quad(a, c, b, k / 16)))) : segDist(p, a, b);

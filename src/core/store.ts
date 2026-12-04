@@ -1,5 +1,5 @@
 /** Estado do editor + histórico (desfazer/refazer) + eventos. */
-import { type Scene, emptyScene, clone } from './scene';
+import { type Scene, type Shape, emptyScene, clone, normalizeScene, levelOf } from './scene';
 import { type Command, apply, exportScene } from './commands';
 import type { Vec2 } from './geometry';
 import { worldPoints } from './scene';
@@ -17,6 +17,8 @@ export class Store {
   selection: string[] = [];
   /** Pontos selecionados (vértices). */
   points: PointRef[] = [];
+  /** Andar onde se desenha agora. */
+  activeLevel = 'L1';
   settings: Settings = { grid: true, snap: true, smart: true, gridStep: 0.5 };
   private undoStack: string[] = [];
   private redoStack: string[] = [];
@@ -36,7 +38,7 @@ export class Store {
   recognizeOptions(): { smart: boolean; snap: boolean; gridStep: number; weldTargets: Vec2[] } {
     return {
       smart: this.settings.smart, snap: this.settings.snap, gridStep: this.settings.gridStep,
-      weldTargets: this.scene.shapes.filter(s => s.kind === 'poly').flatMap(worldPoints),
+      weldTargets: this.scene.shapes.filter(s => s.kind === 'poly' && s.level === this.activeLevel).flatMap(worldPoints),
     };
   }
 
@@ -45,11 +47,12 @@ export class Store {
     const list = Array.isArray(cmds) ? cmds : [cmds];
     const before = this.snapshot();
     const work = clone(this.scene);
-    const ctx = { recognize: this.recognizeOptions() };
+    const ctx = { recognize: this.recognizeOptions(), level: this.activeLevel };
     const results = list.map(c => apply(work, c, ctx)); // lança erro antes de tocar no estado real
     this.scene = work;
     if (this.gesture) this.gesture.changed = true;
     else { this.pushUndo(before); }
+    this.fixActiveLevel();
     this.pruneSelection();
     this.emit('scene');
     return results;
@@ -64,6 +67,18 @@ export class Store {
   }
 
   /** Define a seleção. Aceita um id, vários ids ou null. */
+  get level() { return this.scene.levels.find(l => l.id === this.activeLevel) ?? this.scene.levels[0]; }
+  setActiveLevel(id: string) {
+    if (!this.scene.levels.some(l => l.id === id) || id === this.activeLevel) return;
+    this.activeLevel = id;
+    this.select(this.selection.filter(x => this.find(x)?.level === id), this.points.filter(p => this.find(p.id)?.level === id));
+    this.emit('settings');
+  }
+  /** Pode ser clicado/editado na vista 3D (andar visível e destravado). */
+  editable3D(s: Shape) { const l = levelOf(this.scene, s); return l.visible && !l.locked; }
+  /** Na planta 2D só o andar ativo é editável. */
+  editable2D(s: Shape) { return s.level === this.activeLevel && this.editable3D(s); }
+
   select(ids: string | string[] | null, points: PointRef[] = []) {
     const list = ids === null ? [] : Array.isArray(ids) ? [...new Set(ids)] : [ids];
     for (const p of points) if (!list.includes(p.id)) list.push(p.id);
@@ -93,11 +108,17 @@ export class Store {
   get canRedo() { return this.redoStack.length > 0; }
 
   toJSON() { return exportScene(this.scene); }
-  loadScene(raw: Scene) { this.pushUndo(this.snapshot()); this.scene = clone(raw); this.selection = []; this.points = []; this.emit('scene'); this.persist(); }
+  loadScene(raw: Partial<Scene>) {
+    this.pushUndo(this.snapshot()); this.scene = normalizeScene(clone(raw)); this.selection = []; this.points = [];
+    this.fixActiveLevel(); this.emit('scene'); this.persist();
+  }
+  /** Arquivo de projeto completo (formato interno, sem perdas). */
+  toProject() { return { format: 'forma-project', version: 3, scene: this.scene }; }
+  private fixActiveLevel() { if (!this.scene.levels.some(l => l.id === this.activeLevel)) this.activeLevel = this.scene.levels[0].id; }
 
   private snapshot() { return JSON.stringify(this.scene); }
   private restore(s: string) {
-    this.scene = JSON.parse(s);
+    this.scene = normalizeScene(JSON.parse(s)); this.fixActiveLevel();
     this.pruneSelection();
     this.emit('scene'); this.persist();
   }
@@ -110,6 +131,6 @@ export class Store {
   persistKey = 'forma-studio:scene';
   persist() { try { localStorage.setItem(this.persistKey, JSON.stringify(this.scene)); } catch { /* sem storage */ } }
   restoreLocal() {
-    try { const s = localStorage.getItem(this.persistKey); if (s) { const sc = JSON.parse(s); if (Array.isArray(sc.shapes)) this.scene = sc; } } catch { /* ignore */ }
+    try { const s = localStorage.getItem(this.persistKey); if (s) { const sc = JSON.parse(s); if (Array.isArray(sc.shapes)) { this.scene = normalizeScene(sc); this.fixActiveLevel(); } } } catch { /* ignore */ }
   }
 }

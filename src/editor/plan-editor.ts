@@ -3,7 +3,7 @@ import { type Vec2, v, add, sub, mul, dist, segDist, pointInPoly, quad, snapTo, 
 import type { Store, PointRef } from '../core/store';
 import { PointsDrag, ShapesDrag, marqueeSelect, nearestVertex } from './selection-ops';
 import {
-  type Shape, outline, worldPoints, segmentCount, ctrlWorld, segmentMid, segmentLength, toWorld, bounds,
+  type Shape, levelOf, outline, worldPoints, segmentCount, ctrlWorld, segmentMid, segmentLength, toWorld, bounds,
 } from '../core/scene';
 
 export type Tool = 'select' | 'pencil' | 'rect' | 'circle' | 'wall' | 'pan';
@@ -73,7 +73,7 @@ export class PlanEditor {
     for (let i = 0; i < (s.closed ? n : n - 1); i++) if (segDist(p, w[i], w[(i + 1) % n]) < tol) return true;
     return s.closed && pointInPoly(p, w);
   }
-  private shapeAt(p: Vec2) { return [...this.store.scene.shapes].reverse().find(s => this.hit(s, p)) ?? null; }
+  private shapeAt(p: Vec2) { return [...this.store.scene.shapes].reverse().find(s => this.store.editable2D(s) && this.hit(s, p)) ?? null; }
   private handles(s: Shape): Handle[] {
     if (s.kind === 'circle') return [{ kind: 'radius', i: 0, p: toWorld(s, v(s.radius, 0)) }];
     const out: Handle[] = worldPoints(s).map((p, i) => ({ kind: 'vert' as const, i, p }));
@@ -83,12 +83,12 @@ export class PlanEditor {
   /** Alça mais próxima entre todas as formas selecionadas. */
   private handleAtAny(p: Vec2) {
     let best: { h: Handle; s: Shape } | null = null, bd = 9 / this.view.z;
-    for (const s of this.store.selectedShapes)
+    for (const s of this.store.selectedShapes.filter(x => this.store.editable2D(x)))
       for (const h of this.handles(s)) { const d = dist(h.p, p) - (h.kind === 'vert' ? 1e-3 : 0); if (d < bd) { bd = d; best = { h, s }; } }
     return best;
   }
   /** Grade, ou vértice existente se estiver perto (para paredes conectarem). */
-  private snapOrVertex(p: Vec2) { return nearestVertex(this.store, p, new Set(), 12 / this.view.z)?.p ?? this.snap(p); }
+  private snapOrVertex(p: Vec2) { return nearestVertex(this.store, p, new Set(), 12 / this.view.z, s => this.store.editable2D(s))?.p ?? this.snap(p); }
   private handleAt(s: Shape, p: Vec2) {
     let best: Handle | null = null, bd = 9 / this.view.z;
     for (const h of this.handles(s)) { const d = dist(h.p, p); if (d < bd) { bd = d; best = h; } }
@@ -204,7 +204,7 @@ export class PlanEditor {
       if (d.type === 'marquee') {
         if (Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) < 4) { if (!d.additive) st.select(null); }
         else {
-          const n = marqueeSelect(st, { x0: d.a.x, y0: d.a.y, x1: d.b.x, y1: d.b.y }, p => this.toScreen(p), d.additive);
+          const n = marqueeSelect(st, { x0: d.a.x, y0: d.a.y, x1: d.b.x, y1: d.b.y }, p => this.toScreen(p), d.additive, s => this.store.editable2D(s));
           if (n.shapes) this.onToast(`${n.shapes} forma(s) · ${n.points} ponto(s)`);
         }
       }
@@ -269,7 +269,13 @@ export class PlanEditor {
     const { ctx, W, H } = this;
     ctx.fillStyle = '#0d0f10'; ctx.fillRect(0, 0, W, H);
     if (this.store.settings.grid) this.drawGrid();
-    for (const s of this.store.scene.shapes) this.drawShape(s, this.store.isSelected(s.id), s.id === this.hover);
+    // outros andares visíveis aparecem apagados (referência), o ativo por cima
+    const sc = this.store.scene, act = this.store.activeLevel;
+    ctx.globalAlpha = 0.22;
+    for (const s of sc.shapes) if (s.level !== act && levelOf(sc, s).visible) this.drawShape(s, false, false);
+    ctx.globalAlpha = 1;
+    if (this.store.level.visible)
+      for (const s of sc.shapes) if (s.level === act) this.drawShape(s, this.store.isSelected(s.id), s.id === this.hover);
     const d = this.drag;
     if (d?.type === 'rect') this.drawGhost([d.a, v(d.b.x, d.a.y), d.b, v(d.a.x, d.b.y)], true, `${Math.abs(d.b.x - d.a.x).toFixed(2)} × ${Math.abs(d.b.y - d.a.y).toFixed(2)} m`);
     if (d?.type === 'circle') {
@@ -285,7 +291,7 @@ export class PlanEditor {
       this.stroke.forEach((p, i) => { const q = this.toScreen(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
       ctx.stroke();
     }
-    if (this.tool === 'select') for (const s of this.store.selectedShapes) this.drawHandles(s);
+    if (this.tool === 'select') for (const s of this.store.selectedShapes) if (this.store.editable2D(s)) this.drawHandles(s);
     if (d?.type === 'points' && d.op.snapHit) {
       const q = this.toScreen(d.op.snapHit);
       ctx.strokeStyle = ACCENT; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(q.x, q.y, 11, 0, Math.PI * 2); ctx.stroke();

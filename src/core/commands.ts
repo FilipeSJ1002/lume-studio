@@ -3,7 +3,7 @@
  * A interface, a API para IA e (futuramente) a colaboração usam os mesmos comandos.
  */
 import { type Vec2, v, add } from './geometry';
-import { type Scene, type Shape, createShape, toLocal, toWorld, worldPoints, clone } from './scene';
+import { type Scene, type Shape, type MaterialKind, MATERIALS, createShape, toLocal, toWorld, worldPoints, clone } from './scene';
 import { recognize, type RecognizeOptions } from './recognize';
 
 export type XY = [number, number] | Vec2;
@@ -11,6 +11,7 @@ const P = (a: XY): Vec2 => (Array.isArray(a) ? v(a[0], a[1]) : v(a.x, a.y));
 
 export interface StyleProps {
   name?: string; color?: string; thickness?: number; height?: number; elevation?: number; rotation?: number; scale?: number; mode?: 'solid' | 'walls';
+  level?: string; material?: MaterialKind; variation?: number; wear?: number;
 }
 
 export type Command =
@@ -30,23 +31,29 @@ export type Command =
   | { cmd: 'movePoints'; points: [string, number][]; dx: number; dy: number }
   | { cmd: 'removePoints'; points: [string, number][] }
   | { cmd: 'connect'; from: [string, number]; to: [string, number]; merge?: boolean }
+  | { cmd: 'addLevel'; name?: string; elevation?: number }
+  | { cmd: 'updateLevel'; id: string; name?: string; elevation?: number; visible?: boolean; locked?: boolean }
+  | { cmd: 'removeLevel'; id: string }
   | { cmd: 'remove'; id: string }
   | { cmd: 'clear' };
 
-const STYLE_KEYS = ['name', 'color', 'thickness', 'height', 'elevation', 'rotation', 'scale', 'mode'] as const;
+const STYLE_KEYS = ['name', 'color', 'thickness', 'height', 'elevation', 'rotation', 'scale', 'mode', 'level', 'material', 'variation', 'wear'] as const;
 function pickStyle(o: StyleProps): StyleProps {
   const r: Record<string, unknown> = {};
   for (const k of STYLE_KEYS) if (o[k] !== undefined) r[k] = o[k];
   return r as StyleProps;
 }
-function validateStyle(s: StyleProps) {
+function validateStyle(s: StyleProps, scene?: Scene) {
+  if (s.material !== undefined && !(MATERIALS as readonly string[]).includes(s.material)) throw new Error(`material inválido: ${s.material} (use ${MATERIALS.join(', ')})`);
+  for (const k of ['variation', 'wear'] as const) if (s[k] !== undefined && !(s[k]! >= 0 && s[k]! <= 1)) throw new Error(`${k} deve estar entre 0 e 1`);
+  if (s.level !== undefined && scene && !scene.levels.some(l => l.id === s.level)) throw new Error('andar não encontrado: ' + s.level);
   if (s.color !== undefined && !/^#[0-9a-f]{6}$/i.test(s.color)) throw new Error('cor inválida (use #rrggbb): ' + s.color);
   if (s.mode !== undefined && s.mode !== 'solid' && s.mode !== 'walls') throw new Error("mode deve ser 'solid' ou 'walls'");
   for (const k of ['thickness', 'height', 'scale'] as const)
     if (s[k] !== undefined && !(s[k]! > 0)) throw new Error(`${k} deve ser > 0`);
 }
 
-export interface ExecContext { recognize: Partial<RecognizeOptions> }
+export interface ExecContext { recognize: Partial<RecognizeOptions>; /** Andar ativo: onde formas novas são criadas. */ level?: string }
 
 /** Aplica um comando na cena (muta). Retorna o id afetado. */
 export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: {} }): string | null {
@@ -61,34 +68,41 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
     return s;
   };
   const push = (s: Shape) => { scene.shapes.push(s); return s.id; };
+  /** Estilo de uma forma nova: vai para o andar ativo se nenhum for indicado. */
+  const newStyle = (o: StyleProps) => {
+    const st = pickStyle(o);
+    if (st.level === undefined && ctx.level && scene.levels.some(l => l.id === ctx.level)) st.level = ctx.level;
+    validateStyle(st, scene);
+    return st;
+  };
 
   switch (c.cmd) {
     case 'add': {
-      const st = pickStyle(c); validateStyle(st);
+      const st = newStyle(c);
       if (c.shape === 'circle') return push(createShape(scene, { kind: 'circle', center: P(c.center), radius: c.radius, ...st }));
       const ctrl: (Vec2 | null)[] = [];
       c.curves?.forEach(([i, p]) => (ctrl[i] = P(p)));
       return push(createShape(scene, { kind: 'poly', points: c.points.map(P), closed: !!c.closed, ctrl, ...st }));
     }
     case 'rect': {
-      const st = pickStyle(c); validateStyle(st);
+      const st = newStyle(c);
       const { x, y, w, h } = c;
       return push(createShape(scene, { kind: 'poly', closed: true, points: [v(x, y), v(x + w, y), v(x + w, y + h), v(x, y + h)], ...st }));
     }
     case 'wall': {
-      const st = pickStyle(c); validateStyle(st);
+      const st = newStyle(c);
       // parede: polígono tratado como contorno (closed=false visualmente vira parede; closed=true vira cômodo com paredes)
       return push(createShape(scene, { kind: 'poly', points: c.points.map(P), closed: !!c.closed, mode: 'walls', height: 2.5, ...st }));
     }
     case 'sketch': {
-      const st = pickStyle(c); validateStyle(st);
+      const st = newStyle(c);
       const r = recognize(c.points.map(P), ctx.recognize);
       if (!r) return null;
       return push(r.kind === 'circle'
         ? createShape(scene, { kind: 'circle', center: r.center, radius: r.radius, ...st })
         : createShape(scene, { kind: 'poly', points: r.points, closed: r.closed, ...st }));
     }
-    case 'update': { const s = find(c.id); const st = pickStyle(c); validateStyle(st); Object.assign(s, st); return s.id; }
+    case 'update': { const s = find(c.id); const st = pickStyle(c); validateStyle(st, scene); Object.assign(s, st); return s.id; }
     case 'move': { const s = find(c.id); s.x += c.dx ?? 0; s.y += c.dy ?? 0; return s.id; }
     case 'movePoint': { const s = poly(c.id); checkIndex(s, c.index); s.points[c.index] = toLocal(s, P(c.to)); return s.id; }
     case 'insertPoint': {
@@ -136,6 +150,29 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       return null;
     }
     case 'connect': return connect(scene, c.from, c.to, !!c.merge);
+    case 'addLevel': {
+      let n = scene.levels.length + 1, id = 'L' + n;
+      while (scene.levels.some(l => l.id === id)) id = 'L' + ++n;
+      const top = Math.max(...scene.levels.map(l => l.elevation));
+      scene.levels.push({ id, name: c.name ?? `Andar ${scene.levels.length}`, elevation: c.elevation ?? top + 3, visible: true, locked: false });
+      return id;
+    }
+    case 'updateLevel': {
+      const l = scene.levels.find(x => x.id === c.id);
+      if (!l) throw new Error('andar não encontrado: ' + c.id);
+      if (c.name !== undefined) l.name = c.name;
+      if (c.elevation !== undefined) l.elevation = c.elevation;
+      if (c.visible !== undefined) l.visible = c.visible;
+      if (c.locked !== undefined) l.locked = c.locked;
+      return l.id;
+    }
+    case 'removeLevel': {
+      if (!scene.levels.some(l => l.id === c.id)) throw new Error('andar não encontrado: ' + c.id);
+      if (scene.levels.length === 1) throw new Error('o projeto precisa de pelo menos um andar');
+      scene.levels = scene.levels.filter(l => l.id !== c.id);
+      scene.shapes = scene.shapes.filter(s => s.level !== c.id);
+      return c.id;
+    }
     case 'remove': find(c.id); scene.shapes = scene.shapes.filter(s => s.id !== c.id); return c.id;
     case 'clear': scene.shapes = []; return null;
     default: throw new Error('comando desconhecido: ' + (c as { cmd: string }).cmd);
@@ -180,7 +217,7 @@ function checkIndex(s: Shape, i: number) {
 // ---------- formato de troca (JSON estável, em coordenadas do mundo) ----------
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 export function exportShape(s: Shape) {
-  const base = { id: s.id, name: s.name, mode: s.mode, color: s.color, thickness: s.thickness, height: s.height, elevation: s.elevation, rotation: s.rotation, scale: s.scale };
+  const base = { id: s.id, name: s.name, level: s.level, mode: s.mode, material: s.material, variation: s.variation, wear: s.wear, color: s.color, thickness: s.thickness, height: s.height, elevation: s.elevation, rotation: s.rotation, scale: s.scale };
   if (s.kind === 'circle') return { ...base, shape: 'circle' as const, center: [r3(s.x), r3(s.y)], radius: s.radius };
   const curves = s.ctrl.map((c, i) => (c ? [i, [r3(toWorld(s, c).x), r3(toWorld(s, c).y)]] : null)).filter(Boolean);
   return {
@@ -189,4 +226,4 @@ export function exportShape(s: Shape) {
     ...(curves.length ? { curves } : {}),
   };
 }
-export const exportScene = (scene: Scene) => ({ format: 'forma-scene', version: 2, units: 'metros', shapes: scene.shapes.map(exportShape) });
+export const exportScene = (scene: Scene) => ({ format: 'forma-scene', version: 3, units: 'metros', levels: scene.levels, shapes: scene.shapes.map(exportShape) });

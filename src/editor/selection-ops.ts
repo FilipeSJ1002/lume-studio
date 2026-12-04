@@ -12,11 +12,12 @@ export const pointWorld = (store: Store, r: PointRef) => { const s = store.find(
 
 /** Pontos de outras formas que estão exatamente no mesmo lugar: andam juntos (conexão). */
 export function linkedRefs(store: Store, refs: PointRef[]): PointRef[] {
+  // só conecta com pontos do mesmo andar
   const out = new Map(refs.map(r => [key(r), r]));
   for (const r of refs) {
-    const p = pointWorld(store, r);
+    const p = pointWorld(store, r), lvl = store.find(r.id)!.level;
     for (const s of store.scene.shapes) {
-      if (s.kind !== 'poly') continue;
+      if (s.kind !== 'poly' || s.level !== lvl) continue;
       s.points.forEach((_, i) => { const q = { id: s.id, i }; if (!out.has(key(q)) && dist(toWorld(s, s.points[i]), p) < 1e-3) out.set(key(q), q); });
     }
   }
@@ -24,10 +25,10 @@ export function linkedRefs(store: Store, refs: PointRef[]): PointRef[] {
 }
 
 /** Vértice mais próximo (fora dos excluídos), para o ímã de conexão. */
-export function nearestVertex(store: Store, p: Vec2, exclude: Set<string>, tol: number) {
+export function nearestVertex(store: Store, p: Vec2, exclude: Set<string>, tol: number, filter: (s: Shape) => boolean = () => true) {
   let best: { ref: PointRef; p: Vec2 } | null = null, bd = tol;
   for (const s of store.scene.shapes) {
-    if (s.kind !== 'poly') continue;
+    if (s.kind !== 'poly' || !filter(s)) continue;
     s.points.forEach((lp, i) => {
       if (exclude.has(`${s.id}:${i}`)) return;
       const w = toWorld(s, lp), d = dist(w, p);
@@ -43,17 +44,19 @@ export class PointsDrag {
   private grabStart: Vec2;
   private applied = v(0, 0);
   private excluded: Set<string>;
+  private level: string;
   snapHit: Vec2 | null = null;
 
   constructor(private store: Store, grabbed: PointRef, selected: PointRef[]) {
     this.refs = linkedRefs(store, selected);
     this.excluded = new Set(this.refs.map(key));
     this.grabStart = pointWorld(store, grabbed);
+    this.level = store.find(grabbed.id)!.level;
     store.beginGesture();
   }
   /** `target` = onde o ponto agarrado deveria ir (já com grade, se houver). `snapTol` em metros. */
   update(target: Vec2, snapTol: number) {
-    const hit = nearestVertex(this.store, target, this.excluded, snapTol);
+    const hit = nearestVertex(this.store, target, this.excluded, snapTol, s => s.level === this.level && this.store.editable3D(s));
     this.snapHit = hit?.p ?? null;
     const want = sub(hit ? hit.p : target, this.grabStart);
     const dx = want.x - this.applied.x, dy = want.y - this.applied.y;
@@ -84,9 +87,10 @@ const inRect = (p: Vec2, r: Rect) => p.x >= Math.min(r.x0, r.x1) && p.x <= Math.
  * Caixa de seleção. `project` leva um ponto do plano (de uma forma) para a tela.
  * Seleciona as formas que tocam a caixa e os vértices que estão dentro dela.
  */
-export function marqueeSelect(store: Store, r: Rect, project: (p: Vec2, s: Shape) => Vec2, additive: boolean) {
+export function marqueeSelect(store: Store, r: Rect, project: (p: Vec2, s: Shape) => Vec2, additive: boolean, filter: (s: Shape) => boolean = () => true) {
   const ids: string[] = [], pts: PointRef[] = [];
   for (const s of store.scene.shapes) {
+    if (!filter(s)) continue;
     if (outline(s, 8).some(p => inRect(project(p, s), r))) ids.push(s.id);
     if (s.kind === 'poly') s.points.forEach((lp, i) => { if (inRect(project(toWorld(s, lp), s), r)) pts.push({ id: s.id, i }); });
   }

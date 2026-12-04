@@ -61,3 +61,18 @@ footer .k{color:var(--accent)}
 #exp button{justify-content:flex-start}
 #exp small{color:var(--muted);margin-left:auto}
 @media (prefers-reduced-motion:reduce){#toast{transition:none}}
+
+#levels{margin-bottom:18px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+#levels .head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+#levels .head h3{margin:0}
+.lv{display:flex;align-items:center;gap:2px;border-radius:7px;padding:2px 2px 2px 8px;border:1px solid transparent;cursor:pointer}
+.lv:hover{background:var(--panel2)}
+.lv.on{border-color:var(--accent-d);background:rgba(61,220,132,.07)}
+.lv .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lv.on .nm{color:var(--accent)}
+.lv .el{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;margin-right:2px}
+.lv button{padding:4px;border-radius:5px}
+.lv button svg.i{width:15px;height:15px}
+.lv button.off{color:var(--muted)}
+.lv input{background:var(--bg);border:1px solid var(--accent-d);color:var(--text);border-radius:5px;padding:2px 6px;font:inherit;width:100%}
+.mini{padding:3px 8px;font-size:12px}

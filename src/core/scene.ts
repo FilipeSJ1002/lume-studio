@@ -1,6 +1,17 @@
 import { type Vec2, v, add, sub, mul, centroid, quad, dist } from './geometry';
 
 export type ShapeKind = 'poly' | 'circle';
+export const MATERIALS = ['flat', 'concrete', 'brick', 'stone', 'wood', 'tiles', 'metal', 'ground'] as const;
+export type MaterialKind = typeof MATERIALS[number];
+
+/** Andar / camada. Formas de um andar ficam apoiadas na elevação dele. */
+export interface Level {
+  id: string;
+  name: string;
+  elevation: number; // altura do piso do andar (m)
+  visible: boolean;
+  locked: boolean;
+}
 
 /** Uma forma da cena. Pontos ficam em coordenadas locais (relativas a x,y). */
 export interface Shape {
@@ -22,11 +33,40 @@ export interface Shape {
   elevation: number; // base 3D (m)
   /** Formas fechadas: bloco maciço ou só as paredes do contorno. */
   mode: 'solid' | 'walls';
+  /** Andar ao qual a forma pertence. */
+  level: string;
+  /** Acabamento da superfície. */
+  material: MaterialKind;
+  /** Variação de pigmento (0 = uniforme, 1 = bem irregular). */
+  variation: number;
+  /** Desgaste/sujeira (0 = novo, 1 = bem gasto). */
+  wear: number;
 }
 
-export interface Scene { shapes: Shape[]; nextId: number }
+export interface Scene { shapes: Shape[]; levels: Level[]; nextId: number }
 
-export const emptyScene = (): Scene => ({ shapes: [], nextId: 1 });
+export const defaultLevel = (): Level => ({ id: 'L1', name: 'Térreo', elevation: 0, visible: true, locked: false });
+export const emptyScene = (): Scene => ({ shapes: [], levels: [defaultLevel()], nextId: 1 });
+
+/** Atualiza cenas antigas para o formato atual (andares, materiais). */
+export function normalizeScene(raw: Partial<Scene>): Scene {
+  const levels = raw.levels?.length ? raw.levels : [defaultLevel()];
+  const ids = new Set(levels.map(l => l.id));
+  const shapes = (raw.shapes ?? []).map(s => ({
+    ...s,
+    mode: s.mode ?? 'solid',
+    level: s.level && ids.has(s.level) ? s.level : levels[0].id,
+    material: s.material ?? 'flat',
+    variation: s.variation ?? 0.35,
+    wear: s.wear ?? 0,
+    ctrl: s.ctrl ?? s.points.map(() => null),
+  })) as Shape[];
+  return { shapes, levels, nextId: raw.nextId ?? shapes.length + 1 };
+}
+
+export const levelOf = (scene: Scene, s: Shape) => scene.levels.find(l => l.id === s.level) ?? scene.levels[0];
+/** Altura real da base da forma (andar + elevação própria). */
+export const baseY = (scene: Scene, s: Shape) => levelOf(scene, s).elevation + s.elevation;
 
 export const DEFAULT_STYLE = { color: '#3ddc84', thickness: 0.15, height: 2.5, elevation: 0 };
 
@@ -34,6 +74,7 @@ export interface ShapeInit {
   kind: ShapeKind; points?: Vec2[]; closed?: boolean; ctrl?: (Vec2 | null)[];
   center?: Vec2; radius?: number;
   name?: string; color?: string; thickness?: number; height?: number; elevation?: number; rotation?: number; scale?: number; mode?: 'solid' | 'walls';
+  level?: string; material?: MaterialKind; variation?: number; wear?: number;
 }
 
 export function createShape(scene: Scene, o: ShapeInit): Shape {
@@ -44,6 +85,7 @@ export function createShape(scene: Scene, o: ShapeInit): Shape {
     color: o.color ?? DEFAULT_STYLE.color, thickness: o.thickness ?? DEFAULT_STYLE.thickness,
     height: o.height ?? (o.closed || o.kind === 'circle' ? 0.2 : DEFAULT_STYLE.height),
     elevation: o.elevation ?? 0, mode: o.mode ?? 'solid',
+    level: o.level ?? scene.levels[0].id, material: o.material ?? 'flat', variation: o.variation ?? 0.35, wear: o.wear ?? 0,
   };
   if (o.kind === 'circle') {
     if (!o.center || !o.radius) throw new Error('círculo precisa de center e radius');

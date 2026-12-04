@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js';
 import type { Store } from '../core/store';
-import { bounds } from '../core/scene';
+import { bounds, baseY, levelOf } from '../core/scene';
 import { buildGeometry } from './mesh-builder';
 
 const ACCENT = 0x3ddc84;
@@ -69,18 +69,20 @@ export class Viewport3D {
       c.traverse(o => { const m = o as THREE.Mesh; m.geometry?.dispose(); (m.material as THREE.Material | undefined)?.dispose?.(); });
     }
     for (const s of this.store.scene.shapes) {
+      if (!levelOf(this.store.scene, s).visible) continue;
       let geo: THREE.BufferGeometry;
       try { geo = buildGeometry(s); } catch { continue; }
       const isSel = this.store.isSelected(s.id);
       const mat = new THREE.MeshStandardMaterial({ color: s.color, roughness: 0.82, metalness: 0.02, emissive: isSel ? ACCENT : 0x000000, emissiveIntensity: isSel ? 0.18 : 0 });
       const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.y = s.elevation; mesh.castShadow = mesh.receiveShadow = true;
+      mesh.position.y = baseY(this.store.scene, s); mesh.castShadow = mesh.receiveShadow = true;
       mesh.userData = { id: s.id }; mesh.name = s.name || s.id;
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), new THREE.LineBasicMaterial({ color: isSel ? ACCENT : 0x000000, transparent: !isSel, opacity: isSel ? 1 : 0.25 }));
       edges.name = '__edges'; mesh.add(edges);
       this.content.add(mesh);
     }
     this.grid.visible = this.store.settings.grid;
+    this.grid.position.y = this.store.level.elevation + 0.002; // a grade acompanha o andar ativo
     if (!this.fitted && this.store.scene.shapes.length) { this.fit(); this.fitted = true; }
   }
 
@@ -100,9 +102,11 @@ export class Viewport3D {
     const b = bounds(this.store.scene.shapes);
     if (!b) return;
     const cx = (b.minX + b.maxX) / 2, cz = (b.minY + b.maxY) / 2;
-    const size = Math.max(b.maxX - b.minX, b.maxY - b.minY, 4);
-    this.controls.target.set(cx, 0, cz);
-    this.camera.position.set(cx + size * 0.8, size * 0.9, cz + size * 1.1);
+    const vis = this.store.scene.shapes.filter(s => levelOf(this.store.scene, s).visible);
+    const top = Math.max(0, ...vis.map(s => baseY(this.store.scene, s) + s.height));
+    const size = Math.max(b.maxX - b.minX, b.maxY - b.minY, top * 1.2, 4);
+    this.controls.target.set(cx, top * 0.35, cz);
+    this.camera.position.set(cx + size * 0.95, top * 0.35 + size * 0.9, cz + size * 1.25);
     this.controls.update();
   }
 

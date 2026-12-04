@@ -50,7 +50,7 @@ export function mountApp(root: HTMLElement, store: Store) {
     <div class="pane" id="pane2d"><canvas id="cv2d"></canvas><span class="tag">Planta</span></div>
     <div class="pane" id="pane3d"><span class="tag" id="tag3d">3D</span></div>
   </main>
-  <aside id="props"></aside>
+  <aside><div id="levels"></div><div id="props"></div></aside>
   <footer><span id="stTool"></span><span id="stPos"></span><span id="stCount"></span><span class="spacer"></span>
     <span><span class="k">Scroll</span> zoom · <span class="k">Espaço</span> arrastar · <span class="k">Del</span> apagar · <span class="k">Ctrl+clique</span> somar · <span class="k">Ctrl+A</span> tudo · <span class="k">Ctrl+D</span> duplicar</span></footer>
   <div class="pop" id="ai">
@@ -227,11 +227,58 @@ export function mountApp(root: HTMLElement, store: Store) {
     }
   };
 
+  // ----- andares -----
+  const renderLevels = () => {
+    const el = $('levels'), sc = store.scene, hasSel = store.selection.length > 0;
+    const levels = [...sc.levels].sort((a, b) => b.elevation - a.elevation);
+    el.innerHTML = `<div class="head"><h3>Andares</h3><button class="mini" id="lvAdd" title="Novo andar acima">${icons.plus}Andar</button></div>
+      ${levels.map(l => `<div class="lv ${l.id === store.activeLevel ? 'on' : ''}" data-id="${l.id}" title="Clique para desenhar neste andar · 2× clique renomeia">
+        <span class="nm">${esc(l.name)}</span><span class="el">${l.elevation.toFixed(1)} m</span>
+        ${hasSel && l.id !== store.activeLevel ? `<button data-act="moveTo" title="Mover seleção para este andar">${icons.moveTo}</button>` : ''}
+        <button data-act="vis" class="${l.visible ? '' : 'off'}" title="${l.visible ? 'Ocultar' : 'Mostrar'}">${l.visible ? icons.eye : icons.eyeOff}</button>
+        <button data-act="lock" class="${l.locked ? '' : 'off'}" title="${l.locked ? 'Destravar' : 'Travar (não edita)'}">${l.locked ? icons.lock : icons.unlock}</button>
+        ${sc.levels.length > 1 ? `<button data-act="del" class="off" title="Apagar andar e suas formas">${icons.trash}</button>` : ''}
+      </div>`).join('')}
+      ${store.level.id && store.selected === null && !hasSel ? `<div class="row" style="margin-top:10px"><label>Altura do piso <span id="lvElV">${store.level.elevation.toFixed(2)} m</span></label>
+        <input type="range" id="lvEl" min="-10" max="60" step="0.25" value="${store.level.elevation}"></div>` : ''}`;
+    $('lvAdd').onclick = () => safe(() => { const [id] = store.exec({ cmd: 'addLevel' }); store.setActiveLevel(id!); toast('Novo andar criado'); });
+    el.querySelectorAll<HTMLElement>('.lv').forEach(row => {
+      const id = row.dataset.id!, lv = sc.levels.find(l => l.id === id)!;
+      row.onclick = e => {
+        const act = (e.target as HTMLElement).closest('button')?.dataset.act;
+        if (act === 'vis') return safe(() => store.exec({ cmd: 'updateLevel', id, visible: !lv.visible }));
+        if (act === 'lock') return safe(() => store.exec({ cmd: 'updateLevel', id, locked: !lv.locked }));
+        if (act === 'del') return safe(() => { store.exec({ cmd: 'removeLevel', id }); toast('Andar apagado · Ctrl+Z desfaz'); });
+        if (act === 'moveTo') return safe(() => {
+          const ids = [...store.selection];
+          store.exec(ids.map(x => ({ cmd: 'update', id: x, level: id }) as Command));
+          store.setActiveLevel(id); store.select(ids); toast(`Movido para ${lv.name}`);
+        });
+        store.setActiveLevel(id);
+      };
+      row.ondblclick = e => {
+        if ((e.target as HTMLElement).closest('button')) return;
+        const nm = row.querySelector('.nm')!;
+        nm.innerHTML = `<input value="${esc(lv.name)}">`;
+        const inp = nm.querySelector('input')!; inp.focus(); inp.select();
+        const done = () => safe(() => { if (inp.value.trim() && inp.value !== lv.name) store.exec({ cmd: 'updateLevel', id, name: inp.value.trim() }); else renderLevels(); });
+        inp.onkeydown = k => { if (k.key === 'Enter') done(); if (k.key === 'Escape') renderLevels(); };
+        inp.onblur = done;
+      };
+    });
+    const elS = document.getElementById('lvEl') as HTMLInputElement | null;
+    if (elS) {
+      elS.onpointerdown = () => store.beginGesture();
+      elS.oninput = () => { $('lvElV').textContent = (+elS.value).toFixed(2) + ' m'; safe(() => store.exec({ cmd: 'updateLevel', id: store.activeLevel, elevation: +elS.value })); };
+      elS.onchange = () => store.endGesture();
+    }
+  };
+
   // Durante um arraste de slider, não recriar o painel (perderia o foco).
   store.subscribe(reason => {
     syncTop();
     const sliding = document.activeElement instanceof HTMLInputElement && document.activeElement.type === 'range';
-    if (!(sliding && reason === 'scene')) renderProps();
+    if (!(sliding && reason === 'scene')) { renderProps(); renderLevels(); }
   });
 
   // ----- teclado -----
@@ -249,11 +296,17 @@ export function mountApp(root: HTMLElement, store: Store) {
     if (k === 'g') $('tGrid').click();
     if (k === 's') $('tSnap').click();
     if (k === 'f') $('bFit').click();
+    if (k === 'pageup' || k === 'pagedown') {
+      e.preventDefault();
+      const ls = [...store.scene.levels].sort((a, b) => a.elevation - b.elevation), i = ls.findIndex(l => l.id === store.activeLevel);
+      const n = ls[Math.max(0, Math.min(ls.length - 1, i + (k === 'pageup' ? 1 : -1)))];
+      store.setActiveLevel(n.id); toast(`Andar: ${n.name}`); return;
+    }
     if (k === '1') setView('2d'); if (k === '2') setView('split'); if (k === '3') setView('3d');
   });
 
   let initialView: ViewMode = 'split';
   try { initialView = (localStorage.getItem('forma-studio:view') as ViewMode) || 'split'; } catch { /* */ }
-  setTool('pencil'); setView(initialView); syncTop(); renderProps();
+  setTool('pencil'); setView(initialView); syncTop(); renderProps(); renderLevels();
   return { plan, view3d, toast };
 }
