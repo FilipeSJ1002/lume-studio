@@ -4,8 +4,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js';
 import type { Store } from '../core/store';
-import { bounds, baseY, levelOf } from '../core/scene';
-import { buildGeometry } from './mesh-builder';
+import { type Shape, type Opening, bounds, baseY, levelOf } from '../core/scene';
+import { buildGeometry, openingFrame } from './mesh-builder';
 import { materialFor } from './materials';
 
 const ACCENT = 0x3ddc84;
@@ -67,24 +67,53 @@ export class Viewport3D {
   private rebuild() {
     for (const c of [...this.content.children]) {
       this.content.remove(c);
-      c.traverse(o => { const m = o as THREE.Mesh; m.geometry?.dispose(); (m.material as THREE.Material | undefined)?.dispose?.(); });
+      // geometrias ficam no cache do mesh-builder; só os materiais são descartados
+      c.traverse(o => { const m = o as THREE.Mesh; if (o.userData.own) m.geometry?.dispose(); (m.material as THREE.Material | undefined)?.dispose?.(); });
     }
     for (const s of this.store.scene.shapes) {
       if (!levelOf(this.store.scene, s).visible) continue;
-      let geo: THREE.BufferGeometry;
-      try { geo = buildGeometry(s); } catch { continue; }
+      let built: ReturnType<typeof buildGeometry>;
+      try { built = buildGeometry(s); } catch { continue; }
+      const geo = built.geo;
       const isSel = this.store.isSelected(s.id);
       const mat = materialFor(s, isSel);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.y = baseY(this.store.scene, s); mesh.castShadow = mesh.receiveShadow = true;
       mesh.userData = { id: s.id }; mesh.name = s.name || s.id;
-      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), new THREE.LineBasicMaterial({ color: isSel ? ACCENT : 0x000000, transparent: !isSel, opacity: isSel ? 1 : 0.25 }));
+      const edges = new THREE.LineSegments(built.edges, new THREE.LineBasicMaterial({ color: isSel ? ACCENT : 0x000000, transparent: !isSel, opacity: isSel ? 1 : 0.25 }));
       edges.name = '__edges'; mesh.add(edges);
       this.content.add(mesh);
+      for (const o of s.openings) this.addOpeningMeshes(mesh, s, o);
     }
     this.grid.visible = this.store.settings.grid;
     this.grid.position.y = this.store.level.elevation + 0.002; // a grade acompanha o andar ativo
     if (!this.fitted && this.store.scene.shapes.length) { this.fit(); this.fitted = true; }
+  }
+
+  /** Folha da porta ou vidro/caixilho da janela dentro do vão. */
+  private addOpeningMeshes(wall: THREE.Mesh, s: Shape, o: Opening) {
+    const f = openingFrame(s, o); if (!f || f.top <= f.bottom) return;
+    const sel = this.store.openingSel === o.id, h = f.top - f.bottom;
+    const group = new THREE.Group();
+    group.position.set(f.pos.x, f.bottom, f.pos.y); group.rotation.y = f.angle;
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number) => {
+      const m = new THREE.Mesh(geo, mat); m.position.set(x, y, 0); m.castShadow = true; m.userData = { id: s.id, opening: o.id, own: true }; group.add(m);
+    };
+    const tint = sel ? 0x3ddc84 : 0x000000;
+    if (o.kind === 'door') {
+      add(new THREE.BoxGeometry(f.width - 0.04, h - 0.02, 0.045), new THREE.MeshStandardMaterial({ color: 0x7a5236, roughness: 0.6, emissive: tint, emissiveIntensity: 0.25 }), 0, h / 2);
+      add(new THREE.SphereGeometry(0.035, 12, 8), new THREE.MeshStandardMaterial({ color: 0xc8c8c8, metalness: 0.9, roughness: 0.3 }), f.width / 2 - 0.12, Math.min(1.0, h / 2));
+    } else {
+      const frame = new THREE.MeshStandardMaterial({ color: 0xe8e8e4, roughness: 0.5, emissive: tint, emissiveIntensity: 0.35 }), t = 0.06;
+      add(new THREE.BoxGeometry(f.width, t, 0.08), frame, 0, t / 2);
+      add(new THREE.BoxGeometry(f.width, t, 0.08), frame, 0, h - t / 2);
+      add(new THREE.BoxGeometry(t, h, 0.08), frame, -f.width / 2 + t / 2, h / 2);
+      add(new THREE.BoxGeometry(t, h, 0.08), frame, f.width / 2 - t / 2, h / 2);
+      add(new THREE.BoxGeometry(t * 0.6, h, 0.06), frame, 0, h / 2);
+      add(new THREE.BoxGeometry(f.width - t, h - t, 0.015), new THREE.MeshStandardMaterial({ color: 0x9fc6d8, transparent: true, opacity: 0.32, roughness: 0.05, metalness: 0.1 }), 0, h / 2);
+    }
+    // o grupo fica no espaço do mundo; o mesh da parede já está deslocado em Y pela base
+    wall.add(group);
   }
 
   /** Ferramenta Selecionar: botão esquerdo fica para seleção; girar = botão direito. */

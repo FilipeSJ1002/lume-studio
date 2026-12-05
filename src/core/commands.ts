@@ -3,7 +3,7 @@
  * A interface, a API para IA e (futuramente) a colaboração usam os mesmos comandos.
  */
 import { type Vec2, v, add } from './geometry';
-import { type Scene, type Shape, type MaterialKind, MATERIALS, createShape, toLocal, toWorld, worldPoints, clone } from './scene';
+import { type Scene, type Shape, type MaterialKind, type Profile, type Opening, type OpeningKind, MATERIALS, PROFILES, OPENING_DEFAULTS, isWall, findOpening, openingPlacement, createShape, toLocal, toWorld, worldPoints, clone } from './scene';
 import { recognize, type RecognizeOptions } from './recognize';
 
 export type XY = [number, number] | Vec2;
@@ -12,13 +12,14 @@ const P = (a: XY): Vec2 => (Array.isArray(a) ? v(a[0], a[1]) : v(a.x, a.y));
 export interface StyleProps {
   name?: string; color?: string; thickness?: number; height?: number; elevation?: number; rotation?: number; scale?: number; mode?: 'solid' | 'walls';
   level?: string; material?: MaterialKind; variation?: number; wear?: number;
+  profile?: Profile; steps?: number; dir?: number;
 }
 
 export type Command =
-  | ({ cmd: 'add'; shape: 'poly'; points: XY[]; closed?: boolean; curves?: [number, XY][] } & StyleProps)
+  | ({ cmd: 'add'; shape: 'poly'; points: XY[]; closed?: boolean; curves?: [number, XY][]; openings?: OpeningInit[] } & StyleProps)
   | ({ cmd: 'add'; shape: 'circle'; center: XY; radius: number } & StyleProps)
   | ({ cmd: 'rect'; x: number; y: number; w: number; h: number } & StyleProps)
-  | ({ cmd: 'wall'; points: XY[]; closed?: boolean } & StyleProps)
+  | ({ cmd: 'wall'; points: XY[]; closed?: boolean; openings?: OpeningInit[] } & StyleProps)
   | ({ cmd: 'sketch'; points: XY[] } & StyleProps)
   | ({ cmd: 'update'; id: string } & StyleProps)
   | { cmd: 'move'; id: string; dx?: number; dy?: number }
@@ -31,19 +32,27 @@ export type Command =
   | { cmd: 'movePoints'; points: [string, number][]; dx: number; dy: number }
   | { cmd: 'removePoints'; points: [string, number][] }
   | { cmd: 'connect'; from: [string, number]; to: [string, number]; merge?: boolean }
+  | ({ cmd: 'addOpening'; wall: string } & OpeningInit)
+  | ({ cmd: 'updateOpening'; id: string } & Partial<OpeningInit>)
+  | { cmd: 'removeOpening'; id: string }
   | { cmd: 'addLevel'; name?: string; elevation?: number }
   | { cmd: 'updateLevel'; id: string; name?: string; elevation?: number; visible?: boolean; locked?: boolean }
   | { cmd: 'removeLevel'; id: string }
   | { cmd: 'remove'; id: string }
   | { cmd: 'clear' };
 
-const STYLE_KEYS = ['name', 'color', 'thickness', 'height', 'elevation', 'rotation', 'scale', 'mode', 'level', 'material', 'variation', 'wear'] as const;
+export interface OpeningInit { kind?: OpeningKind; at: XY; width?: number; height?: number; sill?: number }
+
+const STYLE_KEYS = ['name', 'color', 'thickness', 'height', 'elevation', 'rotation', 'scale', 'mode', 'level', 'material', 'variation', 'wear', 'profile', 'steps', 'dir'] as const;
 function pickStyle(o: StyleProps): StyleProps {
   const r: Record<string, unknown> = {};
   for (const k of STYLE_KEYS) if (o[k] !== undefined) r[k] = o[k];
   return r as StyleProps;
 }
 function validateStyle(s: StyleProps, scene?: Scene) {
+  if (s.profile !== undefined && !PROFILES.includes(s.profile)) throw new Error(`perfil inválido: ${s.profile} (use ${PROFILES.join(', ')})`);
+  if (s.steps !== undefined && !(Number.isInteger(s.steps) && s.steps >= 2 && s.steps <= 100)) throw new Error('steps deve ser inteiro entre 2 e 100');
+  if (s.dir !== undefined) s.dir = ((Math.round(s.dir / 90) * 90) % 360 + 360) % 360;
   if (s.material !== undefined && !(MATERIALS as readonly string[]).includes(s.material)) throw new Error(`material inválido: ${s.material} (use ${MATERIALS.join(', ')})`);
   for (const k of ['variation', 'wear'] as const) if (s[k] !== undefined && !(s[k]! >= 0 && s[k]! <= 1)) throw new Error(`${k} deve estar entre 0 e 1`);
   if (s.level !== undefined && scene && !scene.levels.some(l => l.id === s.level)) throw new Error('andar não encontrado: ' + s.level);
@@ -75,6 +84,20 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
     validateStyle(st, scene);
     return st;
   };
+  const newId = (p: string) => p + scene.nextId++;
+  const putOpening = (s: Shape, o: OpeningInit, id = newId('o')) => {
+    if (!isWall(s)) throw new Error('portas e janelas só vão em paredes (linhas ou formas no modo paredes)');
+    const kind = o.kind ?? 'door';
+    if (kind !== 'door' && kind !== 'window') throw new Error("kind deve ser 'door' ou 'window'");
+    const d = OPENING_DEFAULTS[kind], op: Opening = { id, kind, at: v(0, 0), width: o.width ?? d.width, height: o.height ?? d.height, sill: o.sill ?? d.sill };
+    validateOpening(op);
+    op.at = toLocal(s, P(o.at));
+    const pl = openingPlacement(s, op)!;
+    if (pl.d > s.thickness / 2 + 1) throw new Error('o ponto da abertura está longe da parede');
+    op.at = toLocal(s, pl.pos); // gruda na linha da parede
+    s.openings.push(op);
+    return id;
+  };
 
   switch (c.cmd) {
     case 'add': {
@@ -82,7 +105,9 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       if (c.shape === 'circle') return push(createShape(scene, { kind: 'circle', center: P(c.center), radius: c.radius, ...st }));
       const ctrl: (Vec2 | null)[] = [];
       c.curves?.forEach(([i, p]) => (ctrl[i] = P(p)));
-      return push(createShape(scene, { kind: 'poly', points: c.points.map(P), closed: !!c.closed, ctrl, ...st }));
+      const s = createShape(scene, { kind: 'poly', points: c.points.map(P), closed: !!c.closed, ctrl, ...st });
+      c.openings?.forEach(o => putOpening(s, o));
+      return push(s);
     }
     case 'rect': {
       const st = newStyle(c);
@@ -92,7 +117,9 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
     case 'wall': {
       const st = newStyle(c);
       // parede: polígono tratado como contorno (closed=false visualmente vira parede; closed=true vira cômodo com paredes)
-      return push(createShape(scene, { kind: 'poly', points: c.points.map(P), closed: !!c.closed, mode: 'walls', height: 2.5, ...st }));
+      const s = createShape(scene, { kind: 'poly', points: c.points.map(P), closed: !!c.closed, mode: 'walls', height: 2.5, ...st });
+      c.openings?.forEach(o => putOpening(s, o));
+      return push(s);
     }
     case 'sketch': {
       const st = newStyle(c);
@@ -127,6 +154,7 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
     case 'setRadius': { const s = find(c.id); s.radius = Math.max(0.05, c.radius / s.scale); return s.id; }
     case 'duplicate': {
       const s = clone(find(c.id)); s.id = 's' + scene.nextId++; s.x += c.dx ?? 1; s.y += c.dy ?? 1;
+      s.openings.forEach(o => (o.id = newId('o')));
       return push(s);
     }
     case 'movePoints': {
@@ -150,6 +178,25 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       return null;
     }
     case 'connect': return connect(scene, c.from, c.to, !!c.merge);
+    case 'addOpening': return putOpening(find(c.wall), c);
+    case 'updateOpening': {
+      const f = findOpening(scene, c.id); if (!f) throw new Error('abertura não encontrada: ' + c.id);
+      const o = f.opening;
+      if (c.kind !== undefined && c.kind !== o.kind) {
+        if (c.kind !== 'door' && c.kind !== 'window') throw new Error("kind deve ser 'door' ou 'window'");
+        o.kind = c.kind; Object.assign(o, OPENING_DEFAULTS[c.kind], { width: o.width }); // troca tipo mantendo a largura
+      }
+      if (c.width !== undefined) o.width = c.width;
+      if (c.height !== undefined) o.height = c.height;
+      if (c.sill !== undefined) o.sill = c.sill;
+      validateOpening(o);
+      if (c.at !== undefined) { const t = { ...o, at: toLocal(f.shape, P(c.at)) }; o.at = toLocal(f.shape, openingPlacement(f.shape, t)!.pos); }
+      return o.id;
+    }
+    case 'removeOpening': {
+      const f = findOpening(scene, c.id); if (!f) throw new Error('abertura não encontrada: ' + c.id);
+      f.shape.openings = f.shape.openings.filter(o => o.id !== c.id); return c.id;
+    }
     case 'addLevel': {
       let n = scene.levels.length + 1, id = 'L' + n;
       while (scene.levels.some(l => l.id === id)) id = 'L' + ++n;
@@ -205,10 +252,16 @@ function connect(scene: Scene, from: [string, number], to: [string, number], mer
     height: B.height, elevation: B.elevation, mode: closed ? 'walls' : B.mode,
   });
   merged.id = B.id;
+  for (const src of [A, B]) for (const o of src.openings) merged.openings.push({ ...o, at: toLocal(merged, toWorld(src, o.at)) });
   const at = scene.shapes.indexOf(B);
   scene.shapes = scene.shapes.filter(s => s !== A && s !== B);
   scene.shapes.splice(Math.min(at, scene.shapes.length), 0, merged);
   return merged.id;
+}
+function validateOpening(o: Opening) {
+  if (!(o.width > 0.1 && o.width < 20)) throw new Error('largura da abertura deve estar entre 0,1 e 20 m');
+  if (!(o.height > 0.1 && o.height < 20)) throw new Error('altura da abertura deve estar entre 0,1 e 20 m');
+  if (!(o.sill >= 0)) throw new Error('peitoril (sill) não pode ser negativo');
 }
 function checkIndex(s: Shape, i: number) {
   if (!Number.isInteger(i) || i < 0 || i >= s.points.length) throw new Error(`índice de ponto inválido: ${i}`);
@@ -217,13 +270,14 @@ function checkIndex(s: Shape, i: number) {
 // ---------- formato de troca (JSON estável, em coordenadas do mundo) ----------
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 export function exportShape(s: Shape) {
-  const base = { id: s.id, name: s.name, level: s.level, mode: s.mode, material: s.material, variation: s.variation, wear: s.wear, color: s.color, thickness: s.thickness, height: s.height, elevation: s.elevation, rotation: s.rotation, scale: s.scale };
+  const base = { id: s.id, name: s.name, level: s.level, profile: s.profile, steps: s.steps, dir: s.dir, mode: s.mode, material: s.material, variation: s.variation, wear: s.wear, color: s.color, thickness: s.thickness, height: s.height, elevation: s.elevation, rotation: s.rotation, scale: s.scale };
   if (s.kind === 'circle') return { ...base, shape: 'circle' as const, center: [r3(s.x), r3(s.y)], radius: s.radius };
   const curves = s.ctrl.map((c, i) => (c ? [i, [r3(toWorld(s, c).x), r3(toWorld(s, c).y)]] : null)).filter(Boolean);
   return {
     ...base, shape: 'poly' as const, closed: s.closed,
     points: worldPoints(s).map(p => [r3(p.x), r3(p.y)]),
     ...(curves.length ? { curves } : {}),
+    ...(s.openings.length ? { openings: s.openings.map(o => ({ id: o.id, kind: o.kind, at: [r3(toWorld(s, o.at).x), r3(toWorld(s, o.at).y)], width: o.width, height: o.height, sill: o.sill })) } : {}),
   };
 }
 export const exportScene = (scene: Scene) => ({ format: 'lume-scene', version: 3, units: 'metros', levels: scene.levels, shapes: scene.shapes.map(exportShape) });

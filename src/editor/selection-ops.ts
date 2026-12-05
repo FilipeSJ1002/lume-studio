@@ -116,6 +116,7 @@ export function connectSelected(store: Store, merge: boolean) {
 }
 
 export function deleteSelection(store: Store) {
+  if (store.openingSel) { store.exec({ cmd: 'removeOpening', id: store.openingSel }); return; }
   if (store.points.length) {
     store.exec({ cmd: 'removePoints', points: store.points.map(p => [p.id, p.i]) });
     store.select(store.selection, []);

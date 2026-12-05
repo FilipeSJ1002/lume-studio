@@ -3,7 +3,7 @@ import './styles.css';
 import { icons } from './icons';
 import type { Store } from '../core/store';
 import type { Command } from '../core/commands';
-import { type Shape, type MaterialKind, MATERIALS, MATERIAL_COLORS } from '../core/scene';
+import { type Shape, type MaterialKind, type Profile, MATERIALS, MATERIAL_COLORS, PROFILES, levelOf, baseY } from '../core/scene';
 import { textureFor } from '../view3d/materials';
 import { PlanEditor, type Tool } from '../editor/plan-editor';
 import { Viewport3D } from '../view3d/viewport';
@@ -16,12 +16,15 @@ const PALETTE = ['#3ddc84', '#e6e8ea', '#8a939a', '#4b5258', '#4aa3ff', '#ffb547
 const MAT_NAMES: Record<MaterialKind, string> = { flat: 'Liso', concrete: 'Concreto', brick: 'Tijolo', stone: 'Pedra', wood: 'Madeira', tiles: 'Cerâmica', metal: 'Metal', ground: 'Terreno' };
 /** Cor sugerida ao escolher um material. */
 const SUGGESTED = MATERIAL_COLORS;
+const PROFILE_NAMES: Record<Profile, string> = { flat: 'Bloco', stairs: 'Escada', ramp: 'Rampa', roof: 'Telhado' };
 const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: 'select', label: 'Selecionar e editar', key: 'V' },
   { id: 'pencil', label: 'Lápis inteligente', key: 'D' },
   { id: 'wall', label: 'Parede (clique ponto a ponto)', key: 'W' },
   { id: 'rect', label: 'Retângulo', key: 'R' },
   { id: 'circle', label: 'Círculo', key: 'C' },
+  { id: 'door', label: 'Porta (clique numa parede)', key: 'P' },
+  { id: 'window', label: 'Janela (clique numa parede)', key: 'J' },
   { id: 'pan', label: 'Mover vista', key: 'H' },
 ];
 type ViewMode = '2d' | 'split' | '3d';
@@ -171,6 +174,7 @@ export function mountApp(root: HTMLElement, store: Store) {
   const FMT: Record<string, (n: number) => string> = {
     thickness: n => n.toFixed(2) + ' m', height: n => n.toFixed(2) + ' m', elevation: n => n.toFixed(2) + ' m',
     rotation: n => n + '°', scale: n => Math.round(n * 100) + '%',
+    steps: n => String(n),
     variation: n => Math.round(n * 100) + '%', wear: n => Math.round(n * 100) + '%',
   };
   const matButtons = (list: Shape[]) => {
@@ -181,7 +185,33 @@ export function mountApp(root: HTMLElement, store: Store) {
     }).join('');
   };
 
+  /** Distância do topo da base da forma até o piso do próximo andar acima (para escadas). */
+  const nextLevelGap = (x: Shape) => {
+    const b = baseY(store.scene, x), cur = levelOf(store.scene, x);
+    const above = store.scene.levels.filter(l => l.elevation > cur.elevation + 0.01).sort((a, c) => a.elevation - c.elevation)[0];
+    return above ? Math.round((above.elevation - b) * 100) / 100 : null;
+  };
+  const renderOpening = () => {
+    const el = $('props'), f = store.selectedOpening!, o = f.opening;
+    const sl = (k: 'width' | 'height' | 'sill', label: string, min: number, max: number) =>
+      `<div class="row"><label>${label} <span id="ov_${k}">${o[k].toFixed(2)} m</span></label><input type="range" data-ok="${k}" min="${min}" max="${max}" step="0.05" value="${o[k]}"></div>`;
+    el.innerHTML = `<h3>${o.kind === 'door' ? 'Porta' : 'Janela'} selecionada</h3>
+      <div class="row"><label>Tipo</label><div class="seg" id="oKind"><button data-k="door" class="${o.kind === 'door' ? 'on' : ''}">Porta</button><button data-k="window" class="${o.kind === 'window' ? 'on' : ''}">Janela</button></div></div>
+      ${sl('width', 'Largura', 0.3, 6)}${sl('height', 'Altura', 0.3, Math.max(3, f.shape.height))}${sl('sill', o.kind === 'door' ? 'Elevação do piso' : 'Peitoril', 0, Math.max(2.5, f.shape.height - 0.3))}
+      <div class="row btns"><button id="oDel">Apagar</button></div>
+      <div class="help">Arraste a abertura para deslizar ao longo da parede.<br>Na parede ela vira um vão de verdade no 3D e na exportação.</div>`;
+    el.querySelectorAll<HTMLElement>('#oKind button').forEach(b => (b.onclick = () => safe(() => store.exec({ cmd: 'updateOpening', id: o.id, kind: b.dataset.k as 'door' | 'window' }))));
+    el.querySelectorAll<HTMLInputElement>('input[data-ok]').forEach(inp => {
+      const k = inp.dataset.ok!;
+      inp.onpointerdown = () => store.beginGesture();
+      inp.oninput = () => { $('ov_' + k).textContent = (+inp.value).toFixed(2) + ' m'; safe(() => store.exec({ cmd: 'updateOpening', id: o.id, [k]: +inp.value } as Command)); };
+      inp.onchange = () => store.endGesture();
+    });
+    $('oDel').onclick = () => safe(() => deleteSelection(store));
+  };
+
   const renderProps = () => {
+    if (store.selectedOpening) return renderOpening();
     const el = $('props'), list = store.selectedShapes, s = list[0];
     if (!s) {
       el.innerHTML = `<h3>Começar</h3><div class="empty">
@@ -205,6 +235,11 @@ export function mountApp(root: HTMLElement, store: Store) {
       ${multi ? '' : `<div class="row"><input type="text" id="pName" placeholder="Nome (ex.: parede norte)" value="${esc(s.name)}"></div>`}
       <div class="row"><label>Cor ${mixed('color') ? '<span>vários</span>' : ''}</label><div class="swatches">${swatches(mixed('color') ? '' : s.color)}</div></div>
       ${allClosed ? `<div class="row"><label>Tipo 3D</label><div class="seg" id="pMode"><button data-m="solid" class="${!mixed('mode') && s.mode === 'solid' ? 'on' : ''}">Bloco</button><button data-m="walls" class="${!mixed('mode') && s.mode === 'walls' ? 'on' : ''}">Paredes</button></div></div>` : ''}
+      ${list.every(x => x.closed && x.mode === 'solid' && x.kind === 'poly') ? `<div class="row"><label>Forma 3D</label><div class="seg" id="pProf">${PROFILES.map(pf =>
+        `<button data-p="${pf}" class="${!mixed('profile') && s.profile === pf ? 'on' : ''}">${PROFILE_NAMES[pf]}</button>`).join('')}</div></div>
+      ${s.profile !== 'flat' ? `<div class="row btns"><button id="pDir" title="Gira o sentido da subida / cumeeira">${icons.rotateDir}Girar direção</button>
+        ${(s.profile === 'stairs' || s.profile === 'ramp') && nextLevelGap(s) ? `<button id="pToNext" title="Altura exata até o piso do andar de cima">Até o andar de cima</button>` : ''}</div>` : ''}
+      ${s.profile === 'stairs' ? slider('steps', 'Degraus', 2, 40, 1, s.steps, FMT.steps) : ''}` : ''}
       <div class="row"><label>Material</label><div class="mats">${matButtons(list)}</div></div>
       ${list.some(x => x.material !== 'flat') ? slider('variation', 'Variação de pigmento', 0, 1, 0.05, s.variation, FMT.variation) : ''}
       ${slider('wear', 'Desgaste / sujeira', 0, 1, 0.05, s.wear, FMT.wear)}
@@ -236,6 +271,13 @@ export function mountApp(root: HTMLElement, store: Store) {
       const auto = new Set(['#3ddc84', ...Object.values(SUGGESTED)]);
       safe(() => store.exec(list.map(x => ({ cmd: 'update', id: x.id, material: m, ...(auto.has(x.color) && m !== 'flat' ? { color: SUGGESTED[m] } : {}) }) as Command)));
     }));
+    el.querySelectorAll<HTMLElement>('#pProf button').forEach(b => (b.onclick = () => {
+      const pf = b.dataset.p as Profile;
+      // ao virar escada/rampa/telhado, sugere uma altura útil se ainda estiver "fina"
+      safe(() => store.exec(list.map(x => ({ cmd: 'update', id: x.id, profile: pf, ...(pf !== 'flat' && x.height < 0.5 ? { height: nextLevelGap(x) ?? (pf === 'roof' ? 1.5 : 1) } : {}) }) as Command)));
+    }));
+    document.getElementById('pDir')?.addEventListener('click', () => safe(() => store.exec(list.map(x => ({ cmd: 'update', id: x.id, dir: x.dir + 90 }) as Command))));
+    document.getElementById('pToNext')?.addEventListener('click', () => safe(() => store.exec(list.map(x => ({ cmd: 'update', id: x.id, height: nextLevelGap(x) ?? x.height, steps: Math.max(2, Math.round((nextLevelGap(x) ?? x.height) / 0.18)) }) as Command))));
     el.querySelectorAll<HTMLElement>('#pMode button').forEach(b => (b.onclick = () => updAll({ mode: b.dataset.m })));
     el.querySelectorAll<HTMLInputElement>('input[data-k]').forEach(inp => {
       const k = inp.dataset.k as keyof Shape;

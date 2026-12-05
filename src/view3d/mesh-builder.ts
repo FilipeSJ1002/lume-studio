@@ -1,7 +1,9 @@
 /** Converte formas 2D da cena em geometria 3D. Plano (x, y) → mundo (X, Z); altura → Y. */
 import * as THREE from 'three';
-import { type Shape, outline } from '../core/scene';
-import { type Vec2, offsetPolyline, offsetClosed, signedArea } from '../core/geometry';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
+import { type Shape, type Opening, outline, openingPlacement, isWall } from '../core/scene';
+import { type Vec2, v, offsetPolyline, offsetClosed, signedArea, clipHalfPlane, centroid } from '../core/geometry';
 
 const toShape = (pts: Vec2[]) => new THREE.Shape(pts.map(p => new THREE.Vector2(p.x, -p.y)));
 
@@ -11,7 +13,45 @@ function extrude(shape: THREE.Shape, height: number) {
   return g;
 }
 
-export function buildGeometry(s: Shape): THREE.BufferGeometry {
+/** Eixo de subida (escada/rampa) ou da cumeeira (telhado), no plano. */
+function runAxis(s: Shape): Vec2 {
+  const a = ((s.rotation + s.dir) * Math.PI) / 180;
+  return v(Math.cos(a), Math.sin(a));
+}
+
+/** Escada: degraus como fatias do próprio polígono, cada uma mais alta. Funciona com qualquer contorno. */
+function stairs(pts: Vec2[], s: Shape, h: number) {
+  const r = runAxis(s), us = pts.map(p => p.x * r.x + p.y * r.y), u0 = Math.min(...us), u1 = Math.max(...us);
+  const n = Math.max(2, s.steps), parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < n; i++) {
+    const piece = clipHalfPlane(pts, r, u0 + ((u1 - u0) * i) / n);
+    if (piece.length >= 3 && Math.abs(signedArea(piece)) > 1e-6) parts.push(extrude(toShape(piece), (h * (i + 1)) / n));
+  }
+  return mergeGeometries(parts.map(g => g.toNonIndexed()), false)!;
+}
+
+/** Ajusta a altura dos vértices do topo segundo uma função do ponto no plano. */
+function reshapeTop(g: THREE.BufferGeometry, h: number, f: (p: Vec2) => number) {
+  const pos = g.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) if (pos.getY(i) > h * 0.5) pos.setY(i, Math.max(0.001, h * f(v(pos.getX(i), pos.getZ(i)))));
+  g.deleteAttribute('normal'); const out = g.toNonIndexed(); out.computeVertexNormals(); return out;
+}
+
+function ramp(pts: Vec2[], s: Shape, h: number) {
+  const r = runAxis(s), us = pts.map(p => p.x * r.x + p.y * r.y), u0 = Math.min(...us), u1 = Math.max(...us);
+  return reshapeTop(extrude(toShape(pts), h), h, p => (p.x * r.x + p.y * r.y - u0) / (u1 - u0 || 1));
+}
+
+/** Telhado de duas águas: corta o contorno na cumeeira e inclina cada metade. */
+function roof(pts: Vec2[], s: Shape, h: number) {
+  const r = runAxis(s), n = v(-r.y, r.x), vs = pts.map(p => p.x * n.x + p.y * n.y);
+  const v0 = Math.min(...vs), v1 = Math.max(...vs), mid = (v0 + v1) / 2, half = (v1 - v0) / 2 || 1;
+  const halves = [clipHalfPlane(pts, n, mid), clipHalfPlane(pts, v(-n.x, -n.y), -mid)].filter(p => p.length >= 3);
+  const parts = halves.map(p => reshapeTop(extrude(toShape(p), h), h, q => 1 - Math.abs(q.x * n.x + q.y * n.y - mid) / half));
+  return mergeGeometries(parts, false)!;
+}
+
+function baseGeometry(s: Shape): THREE.BufferGeometry {
   const h = Math.max(0.01, s.height);
   if (s.kind === 'circle') {
     if (s.mode === 'walls') {
@@ -31,10 +71,60 @@ export function buildGeometry(s: Shape): THREE.BufferGeometry {
   }
   const pts = outline(s, 24);
   if (s.closed && Math.abs(signedArea(pts)) > 1e-4) {
-    if (s.mode === 'solid') return extrude(toShape(pts), h);
+    if (s.mode === 'solid') {
+      if (s.profile === 'stairs') return stairs(pts, s, h);
+      if (s.profile === 'ramp') return ramp(pts, s, h);
+      if (s.profile === 'roof') return roof(pts, s, h);
+      return extrude(toShape(pts), h);
+    }
     const outer = toShape(offsetClosed(pts, s.thickness / 2));
     outer.holes.push(new THREE.Path(offsetClosed(pts, -s.thickness / 2).map(p => new THREE.Vector2(p.x, -p.y))));
     return extrude(outer, h);
   }
   return extrude(toShape(offsetPolyline(pts, Math.max(0.02, s.thickness))), h);
 }
+
+/** Caixa de corte de uma abertura, no lugar certo da parede. */
+export function openingFrame(s: Shape, o: Opening) {
+  const pl = openingPlacement(s, o);
+  if (!pl) return null;
+  const top = Math.min(o.sill + o.height, s.height - 0.02), bottom = Math.min(o.sill, top - 0.05);
+  return { pos: pl.pos, angle: -Math.atan2(pl.tangent.y, pl.tangent.x), bottom, top, width: o.width };
+}
+
+const evaluator = new Evaluator();
+evaluator.useGroups = false;
+evaluator.attributes = ['position', 'uv', 'normal'];
+
+function cutOpenings(g: THREE.BufferGeometry, s: Shape) {
+  let brush = new Brush(g.index ? g.toNonIndexed() : g);
+  brush.updateMatrixWorld();
+  for (const o of s.openings) {
+    const f = openingFrame(s, o); if (!f || f.top <= f.bottom) continue;
+    const box = new THREE.BoxGeometry(f.width, f.top - f.bottom, s.thickness + 0.4);
+    // uv em metros para manter a escala da textura nas faces internas do vão
+    const cut = new Brush(box);
+    cut.position.set(f.pos.x, (f.top + f.bottom) / 2, f.pos.y); cut.rotation.y = f.angle; cut.updateMatrixWorld();
+    brush = evaluator.evaluate(brush, cut, SUBTRACTION);
+  }
+  return brush.geometry;
+}
+
+// ---- cache: geometria só é refeita quando a forma muda de verdade ----
+const cache = new Map<string, { geo: THREE.BufferGeometry; edges: THREE.BufferGeometry }>();
+const geoKey = (s: Shape) => JSON.stringify([s.kind, s.closed, s.points, s.ctrl, s.radius, s.x, s.y, s.rotation, s.scale, s.thickness, s.height, s.mode, s.openings, s.profile, s.steps, s.dir]);
+
+export function buildGeometry(s: Shape) {
+  const key = geoKey(s);
+  let e = cache.get(key);
+  if (e) { cache.delete(key); cache.set(key, e); return e; }
+  let geo = baseGeometry(s);
+  if (isWall(s) && s.openings.length) { try { geo = cutOpenings(geo, s); } catch { /* mantém a parede inteira se o corte falhar */ } }
+  e = { geo, edges: new THREE.EdgesGeometry(geo, 25) };
+  cache.set(key, e);
+  if (cache.size > 400) { const [k, old] = cache.entries().next().value!; cache.delete(k); old.geo.dispose(); old.edges.dispose(); }
+  return e;
+}
+
+/** Centro do topo (para a alça de altura), considerando o perfil. */
+export const topCenter = (s: Shape) => (s.kind === 'circle' ? v(s.x, s.y) : centroid(outline(s, 8)));

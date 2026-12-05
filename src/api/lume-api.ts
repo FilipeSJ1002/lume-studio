@@ -8,12 +8,12 @@ import type { Viewport3D } from '../view3d/viewport';
 import { parseProject, summarize } from '../core/project';
 
 export const API_SPEC = {
-  name: 'Lume Studio', version: '0.3',
+  name: 'Lume Studio', version: '0.4',
   units: 'metros. Plano: x para a direita, y para baixo (vista de cima). Altura 3D = height, base = elevation.',
   entry: 'window.Lume.run([...comandos])  — atômico: se um comando falhar, nada muda.',
   commands: {
     rect: { x: 'number', y: 'number', w: 'number', h: 'number', '...estilo': '' },
-    wall: { points: '[[x,y],...]', closed: 'bool (true = cômodo fechado)', '...estilo': '' },
+    wall: { points: '[[x,y],...]', closed: 'bool (true = cômodo fechado)', openings: '[{kind, at:[x,y], width, height, sill}, ...] (opcional)', '...estilo': '' },
     add: { shape: "'poly' | 'circle'", points: '[[x,y],...] (poly)', closed: 'bool', curves: '[[segmento,[cx,cy]],...]', center: '[x,y] (circle)', radius: 'number' },
     sketch: { points: '[[x,y],...] traço livre; passa pelo reconhecimento inteligente' },
     update: { id: 'string', '...estilo': '' },
@@ -31,6 +31,9 @@ export const API_SPEC = {
     addLevel: { name: 'texto', elevation: 'altura do piso (padrão: 3 m acima do mais alto)' },
     updateLevel: { id: 'string', name: 'texto', elevation: 'number', visible: 'bool', locked: 'bool' },
     removeLevel: { id: 'string (apaga as formas do andar)' },
+    addOpening: { wall: 'id da parede', kind: "'door' | 'window'", at: '[x,y] ponto na parede (é projetado sobre ela)', width: 'm (porta 0.9, janela 1.2)', height: 'm (porta 2.1, janela 1.1)', sill: 'altura do peitoril (janela 1.0, porta 0)' },
+    updateOpening: { id: 'string', kind: "'door' | 'window'", at: '[x,y]', width: 'number', height: 'number', sill: 'number' },
+    removeOpening: { id: 'string' },
     clear: {},
   },
   style: {
@@ -38,11 +41,15 @@ export const API_SPEC = {
     elevation: 'base 3D (m), relativa ao andar', rotation: 'graus', scale: 'fator', mode: "'solid' (bloco) | 'walls' (só paredes do contorno)",
     level: 'id do andar (padrão: andar ativo)', material: "'flat' | 'concrete' | 'brick' | 'stone' | 'wood' | 'tiles' | 'metal' | 'ground'",
     variation: 'variação de pigmento 0..1', wear: 'desgaste/sujeira 0..1',
+    profile: "forma 3D de um bloco: 'flat' | 'stairs' (escada) | 'ramp' (rampa) | 'roof' (telhado de duas águas)",
+    steps: 'número de degraus da escada (2..100)', dir: 'direção da subida/cumeeira: 0 | 90 | 180 | 270 graus',
   },
   example: [
     { cmd: 'rect', x: 0, y: 0, w: 10, h: 8, height: 0.2, material: 'tiles', color: '#d9d6cf', name: 'piso' },
-    { cmd: 'wall', points: [[0, 0], [10, 0], [10, 8], [0, 8]], closed: true, height: 3, thickness: 0.2, material: 'brick', color: '#a5532f', variation: 0.6, wear: 0.3, name: 'paredes' },
+    { cmd: 'wall', points: [[0, 0], [10, 0], [10, 8], [0, 8]], closed: true, height: 3, thickness: 0.2, material: 'brick', color: '#a5532f', variation: 0.6, wear: 0.3, name: 'paredes',
+      openings: [{ kind: 'door', at: [5, 8] }, { kind: 'window', at: [0, 4] }] },
     { cmd: 'add', shape: 'circle', center: [5, 4], radius: 0.4, height: 3, color: '#c9a27e', name: 'coluna' },
+    { cmd: 'rect', x: 7, y: 5, w: 1, h: 3, height: 3, profile: 'stairs', steps: 16, dir: 270, material: 'wood', name: 'escada' },
   ],
 };
 

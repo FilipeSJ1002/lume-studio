@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import type { Store, PointRef } from '../core/store';
 import type { Command } from '../core/commands';
 import { type Vec2, v, add, sub, mul, dist, segDist, snapTo, centroid } from '../core/geometry';
-import { type Shape, baseY, worldPoints, segmentCount, segmentMid, toWorld, ctrlWorld } from '../core/scene';
+import { type Shape, baseY, isWall, worldPoints, segmentCount, segmentMid, toWorld, ctrlWorld } from '../core/scene';
 import { quad } from '../core/geometry';
 import { PointsDrag, ShapesDrag, marqueeSelect } from '../editor/selection-ops';
 import type { Viewport3D } from './viewport';
@@ -19,7 +19,8 @@ type Drag =
   | { type: 'shapes'; op: ShapesDrag; plane: number }
   | { type: 'mid' | 'radius'; id: string; i: number; plane: number }
   | { type: 'height'; base: Map<string, number>; startY: number; anchor: THREE.Vector3 }
-  | { type: 'marquee'; a: Vec2; b: Vec2; additive: boolean };
+  | { type: 'marquee'; a: Vec2; b: Vec2; additive: boolean }
+  | { type: 'opening'; id: string; plane: number };
 
 const ACCENT = 0x3ddc84;
 const mat = (color: number) => new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true });
@@ -110,6 +111,15 @@ export class Editor3D {
     hits.sort((a, b) => order.indexOf(a.object.userData.kind) - order.indexOf(b.object.userData.kind));
     return (hits[0]?.object.userData as HData) ?? null;
   }
+  /** Folha de porta / vidro de janela sob o cursor. */
+  private pickOpening(e: MouseEvent) {
+    this.raycaster.setFromCamera(this.ndc(e), this.vp.camera);
+    const hit = this.raycaster.intersectObjects(this.vp.content.children, true)[0];
+    const u = hit?.object.userData;
+    if (!u?.opening) return null;
+    const s = this.store.find(u.id); if (!s || !this.store.editable3D(s)) return null;
+    return { id: u.id as string, opening: u.opening as string };
+  }
   private pickShape(e: MouseEvent) {
     this.raycaster.setFromCamera(this.ndc(e), this.vp.camera);
     const hit = this.raycaster.intersectObjects(this.vp.content.children, false).find(i => { const s = this.store.find(i.object.userData.id); return s && this.store.editable3D(s); });
@@ -126,9 +136,19 @@ export class Editor3D {
   }
 
   private down(e: PointerEvent) {
-    if (e.button !== 0 || this.getTool() !== 'select' || e.altKey) return;
+    const tool = this.getTool();
+    if (e.button !== 0 || e.altKey) return;
     const st = this.store, ctrl = e.ctrlKey || e.metaKey;
     const take = () => { e.stopPropagation(); e.preventDefault(); };
+    if (tool === 'door' || tool === 'window') {
+      const hit = this.pickShape(e), s = hit && st.find(hit.id);
+      if (!s || !isWall(s)) return; // deixa a câmera girar
+      take();
+      try { const [id] = st.exec({ cmd: 'addOpening', wall: s.id, kind: tool, at: [hit!.point.x, hit!.point.z] }); st.selectOpening(id); this.toast(tool === 'door' ? 'Porta adicionada' : 'Janela adicionada'); }
+      catch (err) { this.toast((err as Error).message); }
+      return;
+    }
+    if (tool !== 'select') return;
     const h = this.pickHandle(e);
     if (h) {
       take();
@@ -146,6 +166,12 @@ export class Editor3D {
         st.beginGesture();
         this.drag = { type: h.kind, id: h.id, i: h.i, plane: baseY(st.scene, s) };
       }
+      return;
+    }
+    const oh = ctrl ? null : this.pickOpening(e);
+    if (oh) {
+      take(); st.selectOpening(oh.opening); st.beginGesture();
+      this.drag = { type: 'opening', id: oh.opening, plane: baseY(st.scene, st.find(oh.id)!) };
       return;
     }
     const hit = this.pickShape(e);
@@ -175,6 +201,7 @@ export class Editor3D {
           return;
         }
         case 'shapes': { const p = this.planePoint(e, d.plane); if (p) d.op.update(this.snap(p)); return; }
+        case 'opening': { const p = this.planePoint(e, d.plane); if (p) st.exec({ cmd: 'updateOpening', id: d.id, at: [p.x, p.y] }); return; }
         case 'points': {
           const p = this.planePoint(e, d.plane); if (!p) return;
           d.op.update(this.snap(p), e.altKey ? 0 : this.worldTol(p, d.plane) * 0.6);
@@ -217,7 +244,7 @@ export class Editor3D {
     if (!d) return;
     if (d.type === 'shapes') d.op.end();
     if (d.type === 'points') { const hit = d.op.snapHit; d.op.end(); if (hit) this.toast('Pontos conectados'); }
-    if (d.type === 'mid' || d.type === 'radius' || d.type === 'height') this.store.endGesture();
+    if (d.type === 'mid' || d.type === 'radius' || d.type === 'height' || d.type === 'opening') this.store.endGesture();
     if (d.type === 'marquee') {
       this.box.style.display = 'none';
       if (Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) < 4) { if (!d.additive) this.store.select(null); return; }

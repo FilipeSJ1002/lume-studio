@@ -89,3 +89,14 @@ export function offsetClosed(pts: Vec2[], d: number): Vec2[] {
     return add(p, mul(m, (sign * d) / cos));
   });
 }
+
+/** Recorta um polígono pelo semiplano dot(p, n) >= c (Sutherland–Hodgman). */
+export function clipHalfPlane(pts: Vec2[], n: Vec2, c: number): Vec2[] {
+  const out: Vec2[] = [], side = (p: Vec2) => p.x * n.x + p.y * n.y - c;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length], sa = side(a), sb = side(b);
+    if (sa >= 0) out.push(a);
+    if ((sa >= 0) !== (sb >= 0)) out.push(lerp(a, b, sa / (sa - sb)));
+  }
+  return out;
+}

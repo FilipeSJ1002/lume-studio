@@ -21,6 +21,8 @@ npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 - **Edição por pontos**: arrastar pontas, puxar o meio para curvar, inserir e remover pontos, medidas ao vivo.
 - **3D ao vivo**: altura, elevação, bloco ou paredes, sombras, câmera orbital e clique para selecionar.
 - **Vistas**: 2D, Dividido e 3D (teclas 1, 2 e 3).
+- **Portas e janelas**: ferramentas P e J; clique numa parede (2D ou 3D) e a parede ganha o vão, com folha de porta, vidro e moldura. Arraste para reposicionar.
+- **Escadas, rampas e telhados**: qualquer bloco vira escada, rampa ou telhado de duas águas no painel "Forma 3D"; "Até o andar de cima" ajusta a altura sozinho.
 - **Andares**: vários níveis com altura de piso, ocultar/travar, mover seleção entre andares (PageUp/PageDown).
 - **Materiais procedurais**: concreto, tijolo, pedra, madeira, cerâmica, metal e terreno, com variação de pigmento por peça e desgaste/sujeira. Texturas sem emenda, em escala real.
 - **Projetos**: salvar/abrir (`.lume.json`), arrastar arquivo para a janela.
@@ -47,7 +49,8 @@ o que dá desfazer/refazer, validação e lotes atômicos de graça, e prepara o
 |---|---|---|---|
 | V | Selecionar | D | Lápis |
 | W | Parede | R / C | Retângulo / Círculo |
-| H / Espaço | Mover vista | F | Centralizar |
+| P / J | Porta / Janela | H / Espaço | Mover vista |
+| F | Centralizar | PageUp / PageDown | Mover seleção de andar |
 | G / S | Grade / Ímã | 1 2 3 | 2D / Dividido / 3D |
 | Ctrl+Z / Ctrl+Shift+Z | Desfazer / Refazer | Ctrl+D | Duplicar |
 | Del | Apagar seleção (ou pontos) | Shift (arrastando ponto) | Trava em 45° |
@@ -58,6 +61,6 @@ o que dá desfazer/refazer, validação e lotes atômicos de graça, e prepara o
 ## Roteiro
 1. ~~Desenho inteligente 2D~~ · ~~Edição de pontos~~ · ~~3D e exportação~~ · ~~Seleção múltipla e conexões~~ · ~~Edição no 3D~~
 2. ~~Andares~~ · ~~Materiais procedurais~~ · ~~Servidor MCP~~
-3. Aberturas (portas e janelas nas paredes), escadas e rampas entre andares, telhados
+3. ~~Portas e janelas~~ · ~~Escadas, rampas e telhados~~
 4. Biblioteca de peças reutilizáveis (prefabs) e pintura de textura por face
 5. App desktop (Tauri), MCP remoto, contas e planos

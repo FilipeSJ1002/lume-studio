@@ -4,10 +4,10 @@ import type { Store, PointRef } from '../core/store';
 import { textureFor } from '../view3d/materials';
 import { PointsDrag, ShapesDrag, marqueeSelect, nearestVertex } from './selection-ops';
 import {
-  type Shape, levelOf, outline, worldPoints, segmentCount, ctrlWorld, segmentMid, segmentLength, toWorld, bounds,
+  type Shape, type Opening, toLocal, levelOf, outline, isWall, openingPlacement, OPENING_DEFAULTS, worldPoints, segmentCount, ctrlWorld, segmentMid, segmentLength, toWorld, bounds,
 } from '../core/scene';
 
-export type Tool = 'select' | 'pencil' | 'rect' | 'circle' | 'wall' | 'pan';
+export type Tool = 'select' | 'pencil' | 'rect' | 'circle' | 'wall' | 'door' | 'window' | 'pan';
 type Handle = { kind: 'vert' | 'mid' | 'radius'; i: number; p: Vec2 };
 type Drag =
   | { type: 'pan'; sx: number; sy: number; vx: number; vy: number }
@@ -15,6 +15,7 @@ type Drag =
   | { type: 'points'; op: PointsDrag; grab: PointRef }
   | { type: 'marquee'; a: Vec2; b: Vec2; additive: boolean }
   | { type: 'mid' | 'radius'; id: string; i: number }
+  | { type: 'opening'; id: string }
   | { type: 'rect' | 'circle'; a: Vec2; b: Vec2 };
 
 const ACCENT = '#3ddc84';
@@ -81,6 +82,23 @@ export class PlanEditor {
     for (let i = 0; i < segmentCount(s); i++) out.push({ kind: 'mid', i, p: segmentMid(s, i) });
     return out;
   }
+  /** Porta/janela sob o cursor (só em paredes editáveis). */
+  private openingAt(p: Vec2) {
+    for (const s of [...this.store.scene.shapes].reverse()) {
+      if (!isWall(s) || !this.store.editable2D(s)) continue;
+      for (const o of s.openings) {
+        const pl = openingPlacement(s, o); if (!pl) continue;
+        const d = sub(p, pl.pos), along = d.x * pl.tangent.x + d.y * pl.tangent.y, across = -d.x * pl.tangent.y + d.y * pl.tangent.x;
+        if (Math.abs(along) <= o.width / 2 && Math.abs(across) <= s.thickness / 2 + 6 / this.view.z) return { s, o };
+      }
+    }
+    return null;
+  }
+  /** Parede editável mais próxima do ponto (para inserir porta/janela). */
+  private wallAt(p: Vec2) {
+    return [...this.store.scene.shapes].reverse().find(s => isWall(s) && this.store.editable2D(s) && this.hit(s, p)) ?? null;
+  }
+
   /** Alça mais próxima entre todas as formas selecionadas. */
   private handleAtAny(p: Vec2) {
     let best: { h: Handle; s: Shape } | null = null, bd = 9 / this.view.z;
@@ -116,6 +134,13 @@ export class PlanEditor {
         return this.redraw();
       }
       if (tool === 'rect' || tool === 'circle') { const a = this.snap(p); this.drag = { type: tool, a, b: a }; return; }
+      if (tool === 'door' || tool === 'window') {
+        const w = this.wallAt(p);
+        if (!w) return this.onToast('Clique sobre uma parede (linha ou forma no modo Paredes)');
+        try { const [id] = st.exec({ cmd: 'addOpening', wall: w.id, kind: tool, at: [p.x, p.y] }); st.selectOpening(id); this.onToast(tool === 'door' ? 'Porta adicionada' : 'Janela adicionada'); }
+        catch (err) { this.onToast((err as Error).message); }
+        return;
+      }
 
       // ---- selecionar ----
       const hh = this.handleAtAny(p);
@@ -131,6 +156,8 @@ export class PlanEditor {
         st.beginGesture(); this.drag = { type: h.kind, id: s.id, i: h.i };
         return;
       }
+      const op = ctrl ? null : this.openingAt(p);
+      if (op) { st.selectOpening(op.o.id); st.beginGesture(); this.drag = { type: 'opening', id: op.o.id }; return; }
       const s = this.shapeAt(p);
       if (s) {
         if (ctrl) { st.toggle(s.id); return; }
@@ -148,6 +175,7 @@ export class PlanEditor {
       if (this.wallPts) return this.redraw();
       const d = this.drag;
       if (!d) {
+        if (this.tool === 'door' || this.tool === 'window') return this.redraw();
         if (this.tool === 'select') {
           const hh = this.handleAtAny(p), s = this.shapeAt(p);
           c.style.cursor = hh ? (hh.h.kind === 'mid' ? 'grab' : 'move') : s ? 'pointer' : 'default';
@@ -182,6 +210,7 @@ export class PlanEditor {
             if (st.settings.snap) r = Math.max(st.settings.gridStep, Math.round(r / st.settings.gridStep) * st.settings.gridStep);
             return void st.exec({ cmd: 'setRadius', id: d.id, radius: r });
           }
+          case 'opening': return void st.exec({ cmd: 'updateOpening', id: d.id, at: [p.x, p.y] });
           case 'marquee': { const r = c.getBoundingClientRect(); d.b = v(e.clientX - r.left, e.clientY - r.top); return this.redraw(); }
           case 'rect': case 'circle': d.b = this.snap(p); return this.redraw();
         }
@@ -201,7 +230,7 @@ export class PlanEditor {
       if (!d) return;
       if (d.type === 'shapes') d.op.end();
       if (d.type === 'points') { const hit = d.op.snapHit; d.op.end(); if (hit) this.onToast('Pontos conectados'); }
-      if (d.type === 'mid' || d.type === 'radius') st.endGesture();
+      if (d.type === 'mid' || d.type === 'radius' || d.type === 'opening') st.endGesture();
       if (d.type === 'marquee') {
         if (Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) < 4) { if (!d.additive) st.select(null); }
         else {
@@ -292,6 +321,10 @@ export class PlanEditor {
       this.stroke.forEach((p, i) => { const q = this.toScreen(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
       ctx.stroke();
     }
+    if ((this.tool === 'door' || this.tool === 'window') && !d) {
+      const w = this.wallAt(this.mouse);
+      if (w) { const o = { id: '_', kind: this.tool, at: toLocal(w, this.mouse), ...OPENING_DEFAULTS[this.tool] }; this.drawOpening(w, o, false, true); }
+    }
     if (this.tool === 'select') for (const s of this.store.selectedShapes) if (this.store.editable2D(s)) this.drawHandles(s);
     if (d?.type === 'points' && d.op.snapHit) {
       const q = this.toScreen(d.op.snapHit);
@@ -342,7 +375,49 @@ export class PlanEditor {
       } else { ctx.fillStyle = s.color + '26'; ctx.fill(); }
     }
     ctx.strokeStyle = s.color; ctx.lineWidth = Math.max(1.5, s.thickness * this.view.z); ctx.stroke();
+    if (s.closed && s.mode === 'solid' && s.profile !== 'flat') this.drawProfile(s);
+    for (const o of s.openings) this.drawOpening(s, o, this.store.openingSel === o.id);
     if (sel || hov) { this.tracePath(s); ctx.strokeStyle = sel ? ACCENT : 'rgba(61,220,132,.5)'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]); ctx.stroke(); ctx.setLineDash([]); }
+  }
+
+  /** Vão na parede: porta com arco de abertura, janela com linhas do vidro. */
+  private drawOpening(s: Shape, o: Opening, sel: boolean, ghost = false) {
+    const pl = openingPlacement(s, o); if (!pl) return;
+    const { ctx } = this, z = this.view.z, c = this.toScreen(pl.pos), ang = Math.atan2(pl.tangent.y, pl.tangent.x);
+    const w = o.width * z, t = Math.max(3, s.thickness * z);
+    ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(ang);
+    if (!ghost) { ctx.fillStyle = '#0d0f10'; ctx.fillRect(-w / 2, -t / 2 - 1, w, t + 2); }
+    const col = sel || ghost ? ACCENT : s.color;
+    ctx.strokeStyle = col; ctx.lineWidth = 1.5; if (ghost) ctx.setLineDash([4, 3]);
+    ctx.beginPath(); ctx.moveTo(-w / 2, -t / 2); ctx.lineTo(-w / 2, t / 2); ctx.moveTo(w / 2, -t / 2); ctx.lineTo(w / 2, t / 2); ctx.stroke();
+    if (o.kind === 'door') {
+      ctx.beginPath(); ctx.moveTo(-w / 2, -t / 2); ctx.lineTo(-w / 2, -t / 2 - w); ctx.stroke(); // folha
+      ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.arc(-w / 2, -t / 2, w, -Math.PI / 2, 0); ctx.stroke(); // giro
+    } else {
+      ctx.beginPath(); ctx.moveTo(-w / 2, -t / 6); ctx.lineTo(w / 2, -t / 6); ctx.moveTo(-w / 2, t / 6); ctx.lineTo(w / 2, t / 6); ctx.stroke();
+    }
+    ctx.restore();
+    if (sel && this.drag?.type === 'opening') this.label(pl.pos, `${o.kind === 'door' ? 'Porta' : 'Janela'} ${o.width.toFixed(2)} m`);
+  }
+
+  /** Símbolo de escada (degraus + seta), rampa (seta) ou telhado (cumeeira) na planta. */
+  private drawProfile(s: Shape) {
+    const { ctx } = this, pts = outline(s, 16), a = ((s.rotation + s.dir) * Math.PI) / 180, r = v(Math.cos(a), Math.sin(a)), n = v(-r.y, r.x);
+    const us = pts.map(p => p.x * r.x + p.y * r.y), vs = pts.map(p => p.x * n.x + p.y * n.y);
+    const u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), v1 = Math.max(...vs);
+    const at = (u: number, vv: number) => this.toScreen(add(mul(r, u), mul(n, vv)));
+    ctx.save(); this.tracePath(s); ctx.clip();
+    ctx.strokeStyle = s.color; ctx.lineWidth = 1;
+    const line = (p: Vec2, q: Vec2) => { ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke(); };
+    if (s.profile === 'stairs') for (let i = 1; i < s.steps; i++) { const u = u0 + ((u1 - u0) * i) / s.steps; line(at(u, v0), at(u, v1)); }
+    const vm = (v0 + v1) / 2;
+    if (s.profile === 'roof') { ctx.setLineDash([8, 4]); ctx.lineWidth = 2; line(at(u0, vm), at(u1, vm)); ctx.setLineDash([]); }
+    else { // seta de subida
+      ctx.lineWidth = 2; const p0 = at(u0 + (u1 - u0) * 0.12, vm), p1 = at(u1 - (u1 - u0) * 0.12, vm); line(p0, p1);
+      const hd = 10, ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+      line(p1, v(p1.x - hd * Math.cos(ang - 0.5), p1.y - hd * Math.sin(ang - 0.5))); line(p1, v(p1.x - hd * Math.cos(ang + 0.5), p1.y - hd * Math.sin(ang + 0.5)));
+    }
+    ctx.restore();
   }
 
   private drawGhost(pts: Vec2[], closed: boolean, label: string) {

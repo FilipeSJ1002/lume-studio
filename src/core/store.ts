@@ -1,5 +1,5 @@
 /** Estado do editor + histórico (desfazer/refazer) + eventos. */
-import { type Scene, type Shape, emptyScene, clone, normalizeScene, levelOf } from './scene';
+import { type Scene, type Shape, emptyScene, clone, normalizeScene, levelOf, findOpening } from './scene';
 import { type Command, apply, exportScene } from './commands';
 import type { Vec2 } from './geometry';
 import { worldPoints } from './scene';
@@ -17,6 +17,8 @@ export class Store {
   selection: string[] = [];
   /** Pontos selecionados (vértices). */
   points: PointRef[] = [];
+  /** Porta/janela selecionada (exclusiva: limpa as outras seleções). */
+  openingSel: string | null = null;
   /** Andar onde se desenha agora. */
   activeLevel = 'L1';
   settings: Settings = { grid: true, snap: true, smart: true, gridStep: 0.5 };
@@ -82,10 +84,15 @@ export class Store {
   select(ids: string | string[] | null, points: PointRef[] = []) {
     const list = ids === null ? [] : Array.isArray(ids) ? [...new Set(ids)] : [ids];
     for (const p of points) if (!list.includes(p.id)) list.push(p.id);
-    const same = JSON.stringify([list, points]) === JSON.stringify([this.selection, this.points]);
-    this.selection = list; this.points = points.map(p => ({ ...p }));
+    const same = !this.openingSel && JSON.stringify([list, points]) === JSON.stringify([this.selection, this.points]);
+    this.selection = list; this.points = points.map(p => ({ ...p })); this.openingSel = null;
     if (!same) this.emit('selection');
   }
+  selectOpening(id: string | null) {
+    if (id === this.openingSel && !this.selection.length) return;
+    this.selection = []; this.points = []; this.openingSel = id; this.emit('selection');
+  }
+  get selectedOpening() { return this.openingSel ? findOpening(this.scene, this.openingSel) : null; }
   /** Ctrl+clique numa forma. */
   toggle(id: string) {
     if (this.isSelected(id)) this.select(this.selection.filter(x => x !== id), this.points.filter(p => p.id !== id));
@@ -98,6 +105,7 @@ export class Store {
   }
   private pruneSelection() {
     this.selection = this.selection.filter(id => this.find(id));
+    if (this.openingSel && !findOpening(this.scene, this.openingSel)) this.openingSel = null;
     this.points = this.points.filter(p => { const s = this.find(p.id); return s && s.kind === 'poly' && p.i < s.points.length; });
   }
   setSetting<K extends keyof Settings>(k: K, val: Settings[K]) { this.settings[k] = val; this.emit('settings'); }

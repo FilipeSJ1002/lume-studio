@@ -32,16 +32,29 @@ então o que um humano faz com o mouse uma IA consegue fazer por texto, e vice-v
 | `setRadius` | `id, radius` | Raio do círculo |
 | `duplicate` | `id, dx, dy` | Copiar |
 | `remove` / `clear` | `id` / nada | Apagar |
+| `addOpening` | `wall, kind ('door'\|'window'), at: [x,y], width, height, sill` | Porta ou janela numa parede (o ponto é projetado sobre ela e a parede ganha o furo) |
+| `updateOpening` | `id` + campos acima | Mover, redimensionar ou trocar porta ↔ janela |
+| `removeOpening` | `id` | Tirar a abertura |
+| `addLevel` / `updateLevel` / `removeLevel` | `name, elevation, visible, locked` | Andares |
 
 **Estilo** (em qualquer comando de criação, ou em `update`): `name`, `color` (`#rrggbb`), `thickness`,
-`height`, `elevation`, `rotation` (graus), `scale`, `mode` (`'solid'` = bloco, `'walls'` = só paredes do contorno).
+`height`, `elevation`, `rotation` (graus), `scale`, `mode` (`'solid'` = bloco, `'walls'` = só paredes do contorno),
+`level`, `material` (`flat, concrete, brick, stone, wood, tiles, metal, ground`), `variation` e `wear` (0..1),
+`profile` (`'flat'`, `'stairs'` escada, `'ramp'` rampa, `'roof'` telhado de duas águas), `steps` (degraus) e
+`dir` (0/90/180/270: para onde a escada sobe ou a cumeeira corre).
 
-## Exemplo: uma sala com coluna
+`wall` e `add` aceitam `openings: [{ kind, at, width?, height?, sill? }]` para já criar portas e janelas.
+Padrões: porta 0,9 × 2,1 m; janela 1,2 × 1,1 m com peitoril de 1 m.
+
+## Exemplo: casa com porta, janela, escada e telhado
 ```json
 [
-  { "cmd": "rect", "x": 0, "y": 0, "w": 10, "h": 8, "height": 0.2, "color": "#8a939a", "name": "piso" },
-  { "cmd": "wall", "points": [[0,0],[10,0],[10,8],[0,8]], "closed": true, "height": 3, "thickness": 0.2, "name": "paredes" },
-  { "cmd": "add", "shape": "circle", "center": [5,4], "radius": 0.4, "height": 3, "color": "#c9a27e", "name": "coluna" }
+  { "cmd": "rect", "x": 0, "y": 0, "w": 10, "h": 8, "height": 0.2, "material": "tiles", "name": "piso" },
+  { "cmd": "wall", "points": [[0,0],[10,0],[10,8],[0,8]], "closed": true, "height": 3, "thickness": 0.2,
+    "material": "brick", "name": "paredes",
+    "openings": [{ "kind": "door", "at": [5,8] }, { "kind": "window", "at": [0,4] }] },
+  { "cmd": "rect", "x": 8, "y": 1, "w": 1, "h": 4, "height": 3, "profile": "stairs", "steps": 16, "dir": 270, "material": "wood", "name": "escada" },
+  { "cmd": "rect", "x": -0.3, "y": -0.3, "w": 10.6, "h": 8.6, "elevation": 3, "height": 2, "profile": "roof", "material": "tiles", "color": "#a33a2a", "name": "telhado" }
 ]
 ```
 
@@ -51,5 +64,5 @@ então o que um humano faz com o mouse uma IA consegue fazer por texto, e vice-v
 - `Lume.exportGLB()` e `Lume.exportOBJ()`: modelos para Unity, Godot e Unreal.
 - `Lume.snapshot3D()`: imagem PNG da vista 3D, para a IA conferir o resultado.
 
-## Próximo passo
-Servidor **MCP** que expõe esses comandos como ferramentas para Claude, ChatGPT e outros agentes.
+## MCP
+Os mesmos comandos estão disponíveis como ferramentas MCP: veja [MCP.md](MCP.md).

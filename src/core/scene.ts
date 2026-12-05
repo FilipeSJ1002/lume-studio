@@ -45,7 +45,25 @@ export interface Shape {
   variation: number;
   /** Desgaste/sujeira (0 = novo, 1 = bem gasto). */
   wear: number;
+  /** Portas e janelas (só em paredes). */
+  openings: Opening[];
+  /** Formas fechadas maciças: plano, escada, rampa ou telhado de duas águas. */
+  profile: Profile;
+  /** Número de degraus (escada). */
+  steps: number;
+  /** Direção da subida/cumeeira em graus (0, 90, 180, 270), somada à rotação. */
+  dir: number;
 }
+
+export type Profile = 'flat' | 'stairs' | 'ramp' | 'roof';
+export const PROFILES: readonly Profile[] = ['flat', 'stairs', 'ramp', 'roof'];
+export type OpeningKind = 'door' | 'window';
+/** Abertura numa parede. `at` fica em coordenadas locais da forma (anda junto com ela). */
+export interface Opening { id: string; kind: OpeningKind; at: Vec2; width: number; height: number; sill: number }
+export const OPENING_DEFAULTS: Record<OpeningKind, { width: number; height: number; sill: number }> = {
+  door: { width: 0.9, height: 2.1, sill: 0 },
+  window: { width: 1.2, height: 1.1, sill: 1.0 },
+};
 
 export interface Scene { shapes: Shape[]; levels: Level[]; nextId: number }
 
@@ -63,6 +81,7 @@ export function normalizeScene(raw: Partial<Scene>): Scene {
     material: s.material ?? 'flat',
     variation: s.variation ?? 0.35,
     wear: s.wear ?? 0,
+    openings: s.openings ?? [], profile: s.profile ?? 'flat', steps: s.steps ?? 12, dir: s.dir ?? 0,
     ctrl: s.ctrl ?? s.points.map(() => null),
   })) as Shape[];
   return { shapes, levels, nextId: raw.nextId ?? shapes.length + 1 };
@@ -70,6 +89,31 @@ export function normalizeScene(raw: Partial<Scene>): Scene {
 
 export const levelOf = (scene: Scene, s: Shape) => scene.levels.find(l => l.id === s.level) ?? scene.levels[0];
 /** Altura real da base da forma (andar + elevação própria). */
+/** Paredes aceitam portas e janelas. */
+export const isWall = (s: Shape) => s.kind === 'poly' && (!s.closed || s.mode === 'walls');
+
+/** Onde a abertura fica na parede: segmento, ponto no mundo, direção da parede e comprimento disponível. */
+export function openingPlacement(s: Shape, o: Opening) {
+  const p = toWorld(s, o.at), w = worldPoints(s);
+  let best: { segment: number; pos: Vec2; tangent: Vec2; d: number; t: number; length: number } | null = null;
+  for (let i = 0; i < segmentCount(s); i++) {
+    const a = w[i], b = w[(i + 1) % w.length], c = ctrlWorld(s, i), n = c ? 32 : 1;
+    for (let k = 0; k < n; k++) {
+      const p0 = c ? quad(a, c, b, k / n) : a, p1 = c ? quad(a, c, b, (k + 1) / n) : b;
+      const ab = sub(p1, p0), l2 = ab.x * ab.x + ab.y * ab.y || 1;
+      const t = Math.max(0, Math.min(1, ((p.x - p0.x) * ab.x + (p.y - p0.y) * ab.y) / l2));
+      const q = add(p0, mul(ab, t)), d = dist(p, q);
+      if (!best || d < best.d) { const L = Math.sqrt(l2); best = { segment: i, pos: q, tangent: v(ab.x / L, ab.y / L), d, t: (k + t) / n, length: 0 }; }
+    }
+  }
+  if (best) best.length = segmentLength(s, best.segment);
+  return best;
+}
+export const findOpening = (scene: Scene, id: string) => {
+  for (const s of scene.shapes) { const o = s.openings.find(x => x.id === id); if (o) return { shape: s, opening: o }; }
+  return null;
+};
+
 export const baseY = (scene: Scene, s: Shape) => levelOf(scene, s).elevation + s.elevation;
 
 export const DEFAULT_STYLE = { color: '#3ddc84', thickness: 0.15, height: 2.5, elevation: 0 };
@@ -79,6 +123,7 @@ export interface ShapeInit {
   center?: Vec2; radius?: number;
   name?: string; color?: string; thickness?: number; height?: number; elevation?: number; rotation?: number; scale?: number; mode?: 'solid' | 'walls';
   level?: string; material?: MaterialKind; variation?: number; wear?: number;
+  profile?: Profile; steps?: number; dir?: number;
 }
 
 export function createShape(scene: Scene, o: ShapeInit): Shape {
@@ -90,6 +135,7 @@ export function createShape(scene: Scene, o: ShapeInit): Shape {
     height: o.height ?? (o.closed || o.kind === 'circle' ? 0.2 : DEFAULT_STYLE.height),
     elevation: o.elevation ?? 0, mode: o.mode ?? 'solid',
     level: o.level ?? scene.levels[0].id, material: o.material ?? 'flat', variation: o.variation ?? 0.35, wear: o.wear ?? 0,
+    openings: [], profile: o.profile ?? 'flat', steps: o.steps ?? 12, dir: o.dir ?? 0,
   };
   if (o.kind === 'circle') {
     if (!o.center || !o.radius) throw new Error('círculo precisa de center e radius');
