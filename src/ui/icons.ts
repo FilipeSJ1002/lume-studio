@@ -24,6 +24,8 @@ export const icons = {
   door: I('<path d="M4 21h16M6 21V4h9v17"/><path d="M15 4l4 2v15"/><circle cx="12.5" cy="12.5" r=".6"/>'),
   window: I('<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M12 4v16M4 12h16"/>'),
   rotateDir: I('<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v4h-4"/>'),
+  sculpt: I('<path d="M2 20 8.5 9l4 6 3-4L22 20z"/><path d="M7.2 11.2 8.5 9l1.6 2.4"/>'),
+  walk: I('<circle cx="13" cy="4" r="2"/><path d="m9 21 3-7 3 3v4M7 12l3-4h4l3 4M12 14l-1-6"/>'),
   library: I('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7M14 17.5h7"/>'),
   group: I('<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 2"/><rect x="7" y="7" width="5" height="5"/><rect x="12" y="12" width="5" height="5"/>'),
   ungroup: I('<rect x="4" y="4" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/>'),

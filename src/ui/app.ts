@@ -5,12 +5,14 @@ import type { Store } from '../core/store';
 import type { Command } from '../core/commands';
 import { type Shape, type MaterialKind, type Profile, MATERIALS, MATERIAL_COLORS, profilesFor, levelOf, baseY, bounds } from '../core/scene';
 import { PREFAB_CATEGORIES } from '../core/prefabs';
+import { type SculptMode, SCULPT_MODES } from '../core/terrain';
 import { type UserPrefab, builtinList, prefabShapes, packShapes, thumbnail, loadUserPrefabs, saveUserPrefabs } from './library';
 import type { Vec2 } from '../core/geometry';
 import { textureFor } from '../view3d/materials';
 import { PlanEditor, type Tool } from '../editor/plan-editor';
 import { Viewport3D } from '../view3d/viewport';
 import { Editor3D } from '../view3d/editor3d';
+import { WalkMode } from '../view3d/walk';
 import { API_SPEC, createApi } from '../api/lume-api';
 import { parseProject } from '../core/project';
 import { connectInfo, connectSelected, deleteSelection, duplicateSelection } from '../editor/selection-ops';
@@ -28,6 +30,7 @@ const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: 'circle', label: 'Círculo', key: 'C' },
   { id: 'door', label: 'Porta (clique numa parede)', key: 'P' },
   { id: 'window', label: 'Janela (clique numa parede)', key: 'J' },
+  { id: 'sculpt', label: 'Esculpir terreno (Shift inverte)', key: 'T' },
   { id: 'pan', label: 'Mover vista', key: 'H' },
 ];
 type ViewMode = '2d' | 'split' | '3d';
@@ -62,7 +65,7 @@ export function mountApp(root: HTMLElement, store: Store) {
   </nav>
   <main id="views" class="split">
     <div class="pane" id="pane2d"><canvas id="cv2d"></canvas><span class="tag">Planta</span></div>
-    <div class="pane" id="pane3d"><span class="tag" id="tag3d">3D</span></div>
+    <div class="pane" id="pane3d"><span class="tag" id="tag3d">3D</span><button id="bWalk" title="Andar pelo mapa em primeira pessoa (K)">${icons.walk}Caminhar</button></div>
   </main>
   <aside><div id="levels"></div><div id="props"></div></aside>
   <footer><span id="stTool"></span><span id="stPos"></span><span id="stCount"></span><span class="spacer"></span>
@@ -91,6 +94,7 @@ export function mountApp(root: HTMLElement, store: Store) {
   const view3d = new Viewport3D($('pane3d'), store);
   const ed3d = new Editor3D(view3d, store, () => plan.tool, toast);
   plan.onToast = toast;
+  const walk = new WalkMode(view3d);
   plan.onCursor = p => ($('stPos').textContent = `x ${p.x.toFixed(2)}  y ${p.y.toFixed(2)}`);
   (window as unknown as { Lume: unknown }).Lume = createApi(store, view3d);
 
@@ -101,6 +105,7 @@ export function mountApp(root: HTMLElement, store: Store) {
     document.querySelectorAll<HTMLElement>('nav [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
     $('tag3d').textContent = t === 'select' ? '3D · arraste no vazio: caixa de seleção · botão direito: girar · Shift+direito: mover' : '3D · arraste para girar · botão direito: mover';
     $('stTool').innerHTML = `Ferramenta: <span class="k">${TOOLS.find(x => x.id === t)!.label}</span>`;
+    renderProps();
   };
   document.querySelectorAll<HTMLElement>('nav [data-tool]').forEach(b => (b.onclick = () => setTool(b.dataset.tool as Tool)));
   const setView = (m: ViewMode) => {
@@ -110,6 +115,12 @@ export function mountApp(root: HTMLElement, store: Store) {
   };
   document.querySelectorAll<HTMLElement>('#viewSeg button').forEach(b => (b.onclick = () => setView(b.dataset.v as ViewMode)));
   $('bFit').onclick = () => { plan.fit(); view3d.fit(); };
+  walk.onChange = on => { $('bWalk').classList.toggle('on', on); $('bWalk').innerHTML = `${icons.walk}${on ? 'Sair (Esc)' : 'Caminhar'}`; };
+  $('bWalk').onclick = () => {
+    if (walk.active) return walk.stop();
+    if ($('views').className === 'only2d') setView('3d');
+    walk.start(); toast('Clique na vista para olhar com o mouse · Esc sai');
+  };
 
   // ----- barra superior -----
   const syncTop = () => {
@@ -279,7 +290,39 @@ export function mountApp(root: HTMLElement, store: Store) {
   const repeatState = { count: 3, dir: 'x' as 'x' | 'y', gap: 0 };
   const groupSel = () => safe(() => { if (store.selection.length > 1) { store.exec({ cmd: 'group', ids: store.selection }); toast('Agrupado · Ctrl+Shift+G desfaz o grupo'); } });
   const ungroupSel = () => safe(() => { if (store.selectedShapes.some(x => x.group)) { const ids = [...store.selection]; store.exec({ cmd: 'ungroup', ids }); store.select(ids); toast('Grupo desfeito'); } });
+  const SCULPT_NAMES: Record<SculptMode, string> = { raise: 'Subir', lower: 'Descer', smooth: 'Suavizar', flatten: 'Aplanar', noise: 'Morros' };
+  const newTerrain = { w: 40, d: 40, cell: 1, hills: true };
+  const terrains = () => store.scene.shapes.filter(x => x.terrain && x.level === store.activeLevel);
+  const renderSculpt = () => {
+    const el = $('props'), b = store.brush, has = terrains().length > 0;
+    el.innerHTML = `<h3>Esculpir terreno</h3>
+      ${has ? `<div class="row"><label>Pincel</label><div class="seg" id="bMode">${SCULPT_MODES.map(m => `<button data-m="${m}" class="${b.mode === m ? 'on' : ''}">${SCULPT_NAMES[m]}</button>`).join('')}</div></div>
+      <div class="row"><label>Tamanho <span id="bRv">${b.radius.toFixed(1)} m</span></label><input type="range" id="bR" min="0.5" max="20" step="0.5" value="${b.radius}"></div>
+      <div class="row"><label>Força <span id="bSv">${Math.round(b.strength * 100)}%</span></label><input type="range" id="bS" min="0.05" max="1" step="0.05" value="${b.strength}"></div>
+      <div class="help"><span class="badge">Arrastar</span> no terreno (2D ou 3D) aplica o pincel<br><span class="badge">Shift</span> inverte subir/descer · <span class="badge">[ ]</span> tamanho do pincel<br>Fora do terreno, no 3D, o arraste gira a câmera.</div>` : ''}
+      <h3 style="margin-top:16px">${has ? 'Outro terreno' : 'Criar terreno'}</h3>
+      <div class="row"><label>Tamanho (m)</label><div class="inl"><input type="number" id="tW" min="2" max="500" value="${newTerrain.w}" title="Largura"> × <input type="number" id="tD" min="2" max="500" value="${newTerrain.d}" title="Profundidade"></div></div>
+      <div class="row"><label>Detalhe</label><div class="seg" id="tCell">${[2, 1, 0.5].map(c => `<button data-c="${c}" class="${newTerrain.cell === c ? 'on' : ''}">${c === 2 ? 'Baixo' : c === 1 ? 'Médio' : 'Alto'}</button>`).join('')}</div></div>
+      <div class="row"><label class="chk"><input type="checkbox" id="tHills" ${newTerrain.hills ? 'checked' : ''}> Já com morros</label></div>
+      <div class="row btns"><button id="tNew" class="primary">${icons.sculpt}Criar terreno</button></div>
+      <div class="help">O terreno nasce centrado na vista da planta, no andar ativo. Peças colocadas em cima assentam no relevo.</div>`;
+    el.querySelectorAll<HTMLElement>('#bMode button').forEach(x => (x.onclick = () => { b.mode = x.dataset.m as SculptMode; renderSculpt(); }));
+    const bR = document.getElementById('bR') as HTMLInputElement | null, bS = document.getElementById('bS') as HTMLInputElement | null;
+    if (bR) bR.oninput = () => { b.radius = +bR.value; $('bRv').textContent = b.radius.toFixed(1) + ' m'; plan.redraw(); };
+    if (bS) bS.oninput = () => { b.strength = +bS.value; $('bSv').textContent = Math.round(b.strength * 100) + '%'; };
+    el.querySelectorAll<HTMLElement>('#tCell button').forEach(x => (x.onclick = () => { newTerrain.cell = +x.dataset.c!; renderSculpt(); }));
+    $<HTMLInputElement>('tW').onchange = e => (newTerrain.w = +(e.target as HTMLInputElement).value || 40);
+    $<HTMLInputElement>('tD').onchange = e => (newTerrain.d = +(e.target as HTMLInputElement).value || 40);
+    $<HTMLInputElement>('tHills').onchange = e => (newTerrain.hills = (e.target as HTMLInputElement).checked);
+    $('tNew').onclick = () => safe(() => {
+      const c = plan.center, w = newTerrain.w, d = newTerrain.d;
+      store.exec({ cmd: 'terrain', x: c.x - w / 2, y: c.y - d / 2, w, h: d, cell: newTerrain.cell, ...(newTerrain.hills ? { hills: Math.max(1, Math.min(w, d) / 12), seed: Math.floor(Math.random() * 1e6) } : {}) });
+      plan.fit(); view3d.fit(); toast('Terreno criado · arraste nele para esculpir'); renderSculpt();
+    });
+  };
+
   const renderProps = () => {
+    if (plan.tool === 'sculpt') return renderSculpt();
     if (store.selectedOpening) return renderOpening();
     const el = $('props'), list = store.selectedShapes, s = list[0];
     if (!s) {
@@ -310,6 +353,8 @@ export function mountApp(root: HTMLElement, store: Store) {
       ${s.kind === 'poly' && ['stairs', 'ramp', 'roof'].includes(s.profile) ? `<div class="row btns"><button id="pDir" title="Gira o sentido da subida / cumeeira">${icons.rotateDir}Girar direção</button>
         ${(s.profile === 'stairs' || s.profile === 'ramp') && nextLevelGap(s) ? `<button id="pToNext" title="Altura exata até o piso do andar de cima">Até o andar de cima</button>` : ''}</div>` : ''}
       ${s.profile === 'stairs' ? slider('steps', 'Degraus', 2, 40, 1, s.steps, FMT.steps) : ''}` : ''}
+      ${!multi && s.terrain ? `<div class="row"><label>Relevo <span>${s.terrain.nx}×${s.terrain.ny} células de ${s.terrain.cell} m</span></label><div class="btns">
+        <button id="tSculpt">${icons.sculpt}Esculpir (T)</button><button id="tHillsAll" title="Soma morros aleatórios no terreno todo">Gerar morros</button><button id="tFlat" title="Zera o relevo">Aplanar tudo</button></div></div>` : ''}
       <div class="row"><label>Material</label><div class="mats">${matButtons(list)}</div></div>
       ${list.some(x => x.material !== 'flat') ? slider('variation', 'Variação de pigmento', 0, 1, 0.05, s.variation, FMT.variation) : ''}
       ${slider('wear', 'Desgaste / sujeira', 0, 1, 0.05, s.wear, FMT.wear)}
@@ -384,6 +429,11 @@ export function mountApp(root: HTMLElement, store: Store) {
       inp.onchange = () => store.endGesture();
     });
     $('pDup').onclick = () => duplicateSelection(store);
+    if (!multi && s.terrain) {
+      $('tSculpt').onclick = () => setTool('sculpt');
+      $('tHillsAll').onclick = () => safe(() => store.exec({ cmd: 'sculpt', id: s.id, amount: Math.max(1, Math.min(s.terrain!.nx, s.terrain!.ny) * s.terrain!.cell / 14), mode: 'noise', seed: Math.floor(Math.random() * 1e6) }));
+      $('tFlat').onclick = () => safe(() => store.exec({ cmd: 'sculpt', id: s.id, amount: 1, mode: 'flatten', target: 0 }));
+    }
     const ids = list.map(x => x.id);
     document.getElementById('pGroup')?.addEventListener('click', () => groupSel());
     document.getElementById('pUngroup')?.addEventListener('click', () => ungroupSel());
@@ -493,6 +543,8 @@ export function mountApp(root: HTMLElement, store: Store) {
     if (k === 's') $('tSnap').click();
     if (k === 'f') $('bFit').click();
     if (k === 'b') $('bLib').click();
+    if (k === 'k') $('bWalk').click();
+    if (k === '[' || k === ']') { store.brush.radius = Math.max(0.5, Math.min(20, store.brush.radius + (k === ']' ? 0.5 : -0.5))); plan.redraw(); if (plan.tool === 'sculpt') renderSculpt(); toast(`Pincel ${store.brush.radius.toFixed(1)} m`); }
     if (k === 'pageup' || k === 'pagedown') {
       e.preventDefault();
       const ls = [...store.scene.levels].sort((a, b) => a.elevation - b.elevation), i = ls.findIndex(l => l.id === store.activeLevel);

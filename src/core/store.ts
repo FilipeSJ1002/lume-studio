@@ -2,6 +2,7 @@
 import { type Scene, type Shape, emptyScene, clone, normalizeScene, levelOf, findOpening } from './scene';
 import { type Command, apply, exportScene } from './commands';
 import type { Vec2 } from './geometry';
+import type { SculptMode } from './terrain';
 import { worldPoints } from './scene';
 
 export interface Settings { grid: boolean; snap: boolean; smart: boolean; gridStep: number }
@@ -19,6 +20,8 @@ export class Store {
   points: PointRef[] = [];
   /** Porta/janela selecionada (exclusiva: limpa as outras seleções). */
   openingSel: string | null = null;
+  /** Pincel de terreno (ferramenta Esculpir). */
+  brush: { radius: number; strength: number; mode: SculptMode } = { radius: 3, strength: 0.5, mode: 'raise' };
   /** Formas criadas pelo último exec (peças, cópias, desenhos). */
   lastCreated: string[] = [];
   /** Andar onde se desenha agora. */

@@ -18,6 +18,8 @@ export class Viewport3D {
   readonly content = new THREE.Group();
   /** Chamado a cada quadro (usado pelo editor 3D para as alças). */
   readonly onFrame: (() => void)[] = [];
+  /** Modo caminhar: a câmera é controlada por fora (sem órbita). */
+  freeCamera = false;
   private grid: THREE.GridHelper;
   private dirty = true;
   private fitted = false;
@@ -144,7 +146,7 @@ export class Viewport3D {
     requestAnimationFrame(this.loop);
     if (this.dirty) { this.rebuild(); this.dirty = false; }
     if (!this.host.clientWidth) return;
-    this.controls.update();
+    if (!this.freeCamera) this.controls.update();
     this.onFrame.forEach(f => f());
     this.renderer.render(this.scene, this.camera);
   };

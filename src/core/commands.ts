@@ -3,7 +3,8 @@
  * A interface, a API para IA e (futuramente) a colaboração usam os mesmos comandos.
  */
 import { type Vec2, v, add, pointInPoly } from './geometry';
-import { type Scene, type Shape, type MaterialKind, type Profile, type Opening, type OpeningKind, MATERIALS, PROFILES, OPENING_DEFAULTS, isWall, findOpening, openingPlacement, createShape, toLocal, toWorld, worldPoints, clone, normalizeScene, bounds, outline } from './scene';
+import { type Scene, type Shape, type MaterialKind, type Profile, type Opening, type OpeningKind, MATERIALS, PROFILES, OPENING_DEFAULTS, isWall, findOpening, openingPlacement, createShape, toLocal, toWorld, worldPoints, clone, normalizeScene, bounds, outline, topAt, MATERIAL_COLORS } from './scene';
+import { type TerrainGrid, type SculptMode, SCULPT_MODES, createGrid, sculpt as sculptGrid, MAX_CELLS } from './terrain';
 import { findPrefab, PREFABS } from './prefabs';
 import { recognize, type RecognizeOptions } from './recognize';
 
@@ -17,7 +18,7 @@ export interface StyleProps {
 }
 
 export type Command =
-  | ({ cmd: 'add'; shape: 'poly'; points: XY[]; closed?: boolean; curves?: [number, XY][]; openings?: OpeningInit[] } & StyleProps)
+  | ({ cmd: 'add'; shape: 'poly'; points: XY[]; closed?: boolean; curves?: [number, XY][]; openings?: OpeningInit[]; terrain?: TerrainGrid } & StyleProps)
   | ({ cmd: 'add'; shape: 'circle'; center: XY; radius: number } & StyleProps)
   | ({ cmd: 'rect'; x: number; y: number; w: number; h: number } & StyleProps)
   | ({ cmd: 'wall'; points: XY[]; closed?: boolean; openings?: OpeningInit[] } & StyleProps)
@@ -44,6 +45,8 @@ export type Command =
   | { cmd: 'place'; prefab?: string; shapes?: Shape[]; at?: XY; rotation?: number; scale?: number; group?: boolean | 'keep'; level?: string; onTop?: boolean }
   | { cmd: 'array'; ids: string[]; count: number; dx?: number; dy?: number; rotate?: number }
   | { cmd: 'mirror'; ids: string[]; axis: 'x' | 'y'; about?: number }
+  | ({ cmd: 'terrain'; x: number; y: number; w: number; h: number; cell?: number; hills?: number; seed?: number; size?: number } & StyleProps)
+  | { cmd: 'sculpt'; id: string; at?: XY; radius?: number; amount: number; mode?: SculptMode; target?: number; seed?: number; size?: number }
   | { cmd: 'remove'; id: string }
   | { cmd: 'clear' };
 
@@ -84,6 +87,7 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
   const poly = (id: string) => {
     const s = find(id);
     if (s.kind !== 'poly') throw new Error('comando só vale para linhas/polígonos');
+    if (s.terrain) throw new Error('terreno não tem pontos editáveis: use sculpt para o relevo, ou update/move');
     return s;
   };
   const push = (s: Shape) => { scene.shapes.push(s); ctx.created?.push(s.id); return s.id; };
@@ -117,6 +121,7 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       c.curves?.forEach(([i, p]) => (ctrl[i] = P(p)));
       const s = createShape(scene, { kind: 'poly', points: c.points.map(P), closed: !!c.closed, ctrl, ...st });
       c.openings?.forEach(o => putOpening(s, o));
+      if (c.terrain) s.terrain = checkGrid(c.terrain);
       return push(s);
     }
     case 'rect': {
@@ -269,6 +274,7 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
         s.rotation = s.rotation + rot; s.scale *= k;
         s.height *= k; s.elevation *= k; s.thickness *= k;
         s.openings.forEach(o => { o.width *= k; o.height *= k; o.sill *= k; });
+        if (s.terrain && k !== 1) s.terrain.h = s.terrain.h.map(h => h * k);
         ctx.created?.push(s.id);
       }
       // assenta a peça sobre o piso que estiver embaixo (terreno, laje, plataforma)
@@ -276,7 +282,7 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
         const mine = new Set(made.map(s => s.id)), lv = made[0]?.level;
         const top = Math.max(0, ...scene.shapes
           .filter(s => !mine.has(s.id) && s.level === lv && s.closed && s.mode === 'solid' && s.profile === 'flat' && pointInPoly(at, outline(s, 12)))
-          .map(s => s.elevation + s.height));
+          .map(s => topAt(s, at)));
         if (top > 0) made.forEach(s => (s.elevation += top));
       }
       if (c.group !== false && c.group !== 'keep' && made.length > 1) { const g = newId('g'); made.forEach(s => (s.group = g)); }
@@ -318,8 +324,33 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
         s.points = s.points.map(flip);
         s.ctrl = s.ctrl.map(p => (p ? flip(p) : null));
         s.openings.forEach(o => (o.at = flip(o.at)));
+        if (s.terrain) {
+          const t = s.terrain, h = t.h.slice();
+          for (let j = 0; j <= t.ny; j++) for (let i = 0; i <= t.nx; i++)
+            t.h[j * (t.nx + 1) + i] = fx ? h[j * (t.nx + 1) + (t.nx - i)] : h[(t.ny - j) * (t.nx + 1) + i];
+        }
       }
       return list[0].id;
+    }
+    case 'terrain': {
+      if (!(c.w > 0 && c.h > 0)) throw new Error('w e h devem ser > 0');
+      const grid = createGrid(c.w, c.h, c.cell ?? 1), W = grid.nx * grid.cell, H = grid.ny * grid.cell;
+      const cx = c.x + c.w / 2, cy = c.y + c.h / 2;
+      const st = newStyle({ material: 'ground', height: 0.3, variation: 0.6, name: 'terreno', ...c });
+      if (!st.color) st.color = MATERIAL_COLORS[st.material ?? 'ground'];
+      const s = createShape(scene, { kind: 'poly', closed: true, points: [v(cx - W / 2, cy - H / 2), v(cx + W / 2, cy - H / 2), v(cx + W / 2, cy + H / 2), v(cx - W / 2, cy + H / 2)], ...st });
+      s.terrain = grid;
+      if (c.hills) sculptGrid(grid, { at: v(0, 0), radius: 0, amount: c.hills, mode: 'noise', seed: c.seed, size: c.size }, -s.height + 0.02);
+      return push(s);
+    }
+    case 'sculpt': {
+      const s = find(c.id);
+      if (!s.terrain) throw new Error('sculpt só vale para terrenos (crie com o comando terrain)');
+      const mode = c.mode ?? 'raise';
+      if (!SCULPT_MODES.includes(mode)) throw new Error(`mode inválido (use ${SCULPT_MODES.join(', ')})`);
+      if (!Number.isFinite(c.amount)) throw new Error('amount deve ser um número');
+      sculptGrid(s.terrain, { at: c.at ? toLocal(s, P(c.at)) : v(0, 0), radius: c.at ? (c.radius ?? 3) / s.scale : 0, amount: c.amount, mode, target: c.target, seed: c.seed, size: c.size }, -s.height + 0.02);
+      return s.id;
     }
     case 'remove': find(c.id); scene.shapes = scene.shapes.filter(s => s.id !== c.id); return c.id;
     case 'clear': scene.shapes = []; return null;
@@ -334,6 +365,7 @@ function connect(scene: Scene, from: [string, number], to: [string, number], mer
   const A = scene.shapes.find(s => s.id === from[0]), B = scene.shapes.find(s => s.id === to[0]);
   if (!A || !B) throw new Error('forma não encontrada');
   if (A.kind !== 'poly' || B.kind !== 'poly') throw new Error('conexão só entre linhas/polígonos');
+  if (A.terrain || B.terrain) throw new Error('terreno não tem pontos editáveis');
   checkIndex(A, from[1]); checkIndex(B, to[1]);
   A.points[from[1]] = toLocal(A, toWorld(B, B.points[to[1]]));
   const isEnd = (s: Shape, i: number) => !s.closed && (i === 0 || i === s.points.length - 1);
@@ -364,6 +396,12 @@ function validateOpening(o: Opening) {
   if (!(o.height > 0.1 && o.height < 20)) throw new Error('altura da abertura deve estar entre 0,1 e 20 m');
   if (!(o.sill >= 0)) throw new Error('peitoril (sill) não pode ser negativo');
 }
+function checkGrid(t: TerrainGrid): TerrainGrid {
+  const ok = t && t.cell >= 0.1 && Number.isInteger(t.nx) && Number.isInteger(t.ny) && t.nx > 0 && t.ny > 0 && t.nx * t.ny <= MAX_CELLS
+    && Array.isArray(t.h) && t.h.length === (t.nx + 1) * (t.ny + 1) && t.h.every(Number.isFinite);
+  if (!ok) throw new Error('terrain inválido: precisa de cell, nx, ny e h com (nx+1)*(ny+1) alturas');
+  return { cell: t.cell, nx: t.nx, ny: t.ny, h: [...t.h] };
+}
 const uniq = (ids: string[]) => { if (!Array.isArray(ids)) throw new Error('ids deve ser uma lista'); return [...new Set(ids)]; };
 function checkIndex(s: Shape, i: number) {
   if (!Number.isInteger(i) || i < 0 || i >= s.points.length) throw new Error(`índice de ponto inválido: ${i}`);
@@ -379,6 +417,7 @@ export function exportShape(s: Shape) {
     ...base, shape: 'poly' as const, closed: s.closed,
     points: worldPoints(s).map(p => [r3(p.x), r3(p.y)]),
     ...(curves.length ? { curves } : {}),
+    ...(s.terrain ? { terrain: s.terrain } : {}),
     ...(s.openings.length ? { openings: s.openings.map(o => ({ id: o.id, kind: o.kind, at: [r3(toWorld(s, o.at).x), r3(toWorld(s, o.at).y)], width: o.width, height: o.height, sill: o.sill })) } : {}),
   };
 }

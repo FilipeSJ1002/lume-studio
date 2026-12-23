@@ -11,6 +11,8 @@ import { quad } from '../core/geometry';
 import { PointsDrag, ShapesDrag, marqueeSelect } from '../editor/selection-ops';
 import type { Viewport3D } from './viewport';
 import type { Tool } from '../editor/plan-editor';
+import { SculptStroke, strokeMode } from '../editor/sculpt-ops';
+import { topAt } from '../core/scene';
 
 type HKind = 'vert' | 'mid' | 'radius' | 'height';
 interface HData { kind: HKind; id: string; i: number }
@@ -20,7 +22,8 @@ type Drag =
   | { type: 'mid' | 'radius'; id: string; i: number; plane: number }
   | { type: 'height'; base: Map<string, number>; startY: number; anchor: THREE.Vector3 }
   | { type: 'marquee'; a: Vec2; b: Vec2; additive: boolean }
-  | { type: 'opening'; id: string; plane: number };
+  | { type: 'opening'; id: string; plane: number }
+  | { type: 'sculpt'; op: SculptStroke };
 
 const ACCENT = 0x3ddc84;
 const mat = (color: number) => new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true });
@@ -37,11 +40,15 @@ export class Editor3D {
   private box: HTMLDivElement;
   private snapRing: THREE.Mesh;
   private dirty = true;
+  private brushRing: THREE.LineLoop;
 
   constructor(private vp: Viewport3D, private store: Store, private getTool: () => Tool, private toast: (m: string) => void) {
     vp.scene.add(this.handles);
     this.snapRing = new THREE.Mesh(new THREE.TorusGeometry(1, 0.12, 8, 32).rotateX(Math.PI / 2), mat(ACCENT));
     this.snapRing.visible = false; this.snapRing.renderOrder = 1000; vp.scene.add(this.snapRing);
+    this.brushRing = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(64 * 3), 3)),
+      new THREE.LineBasicMaterial({ color: ACCENT, depthTest: false, transparent: true }));
+    this.brushRing.visible = false; this.brushRing.renderOrder = 1001; this.brushRing.frustumCulled = false; vp.scene.add(this.brushRing);
     this.box = document.createElement('div');
     this.box.style.cssText = 'position:absolute;border:1px dashed #3ddc84;background:rgba(61,220,132,.08);pointer-events:none;display:none';
     this.host.appendChild(this.box);
@@ -62,7 +69,7 @@ export class Editor3D {
     for (const s of this.store.selectedShapes) {
       if (!this.store.editable3D(s)) continue;
       const y = baseY(this.store.scene, s), top = y + s.height;
-      if (s.kind === 'poly') {
+      if (s.kind === 'poly' && !s.terrain) {
         worldPoints(s).forEach((p, i) =>
           add3(GEOS.vert, this.store.isPointSelected(s.id, i) ? MATS.picked : MATS.vert, new THREE.Vector3(p.x, y, p.y), { kind: 'vert', id: s.id, i }));
         for (let i = 0; i < segmentCount(s); i++) {
@@ -122,6 +129,25 @@ export class Editor3D {
     const s = this.store.find(u.id); if (!s || !this.store.editable3D(s)) return null;
     return { id: u.id as string, opening: u.opening as string };
   }
+  /** Terreno sob o cursor (ponto na superfície). */
+  private pickTerrain(e: MouseEvent, only?: string) {
+    this.raycaster.setFromCamera(this.ndc(e), this.vp.camera);
+    const hit = this.raycaster.intersectObjects(this.vp.content.children, false).find(i => {
+      const s = this.store.find(i.object.userData.id); return s?.terrain && this.store.editable3D(s) && (!only || s.id === only);
+    });
+    return hit ? { id: hit.object.userData.id as string, p: v(hit.point.x, hit.point.z) } : null;
+  }
+  /** Desenha o anel do pincel acompanhando o relevo. */
+  private showBrush(id: string | null, c: Vec2 | null) {
+    const s = id ? this.store.find(id) : null;
+    if (!s || !c) { this.brushRing.visible = false; return; }
+    const pos = this.brushRing.geometry.getAttribute('position') as THREE.BufferAttribute, r = this.store.brush.radius, base = baseY(this.store.scene, s) - s.elevation;
+    for (let k = 0; k < 64; k++) {
+      const a = (k / 64) * Math.PI * 2, p = v(c.x + Math.cos(a) * r, c.y + Math.sin(a) * r);
+      pos.setXYZ(k, p.x, base + topAt(s, p) + 0.05, p.y);
+    }
+    pos.needsUpdate = true; this.brushRing.visible = true;
+  }
   private pickShape(e: MouseEvent) {
     this.raycaster.setFromCamera(this.ndc(e), this.vp.camera);
     const hit = this.raycaster.intersectObjects(this.vp.content.children, false).find(i => { const s = this.store.find(i.object.userData.id); return s && this.store.editable3D(s); });
@@ -148,6 +174,13 @@ export class Editor3D {
       take();
       try { const [id] = st.exec({ cmd: 'addOpening', wall: s.id, kind: tool, at: [hit!.point.x, hit!.point.z] }); st.selectOpening(id); this.toast(tool === 'door' ? 'Porta adicionada' : 'Janela adicionada'); }
       catch (err) { this.toast((err as Error).message); }
+      return;
+    }
+    if (tool === 'sculpt') {
+      const hit = this.pickTerrain(e);
+      if (!hit) return; // fora do terreno: a câmera gira
+      take();
+      try { this.drag = { type: 'sculpt', op: new SculptStroke(st, hit.id, strokeMode(st.brush, e), hit.p) }; } catch (err) { this.toast((err as Error).message); }
       return;
     }
     if (tool !== 'select') return;
@@ -193,7 +226,14 @@ export class Editor3D {
   }
 
   private move(e: PointerEvent) {
-    const d = this.drag; if (!d) return;
+    const d = this.drag;
+    if (this.getTool() === 'sculpt' && (!d || d.type === 'sculpt') && e.target === this.canvas) {
+      const hit = this.pickTerrain(e, d?.type === 'sculpt' ? d.op.id : undefined);
+      if (d?.type === 'sculpt' && hit) { try { d.op.dab(hit.p); } catch (err) { this.toast((err as Error).message); } }
+      this.showBrush(hit?.id ?? null, hit?.p ?? null);
+      return;
+    }
+    if (!d) return;
     const st = this.store;
     try {
       switch (d.type) {
@@ -245,6 +285,7 @@ export class Editor3D {
     const d = this.drag; this.drag = null; this.snapRing.visible = false;
     if (!d) return;
     if (d.type === 'shapes') d.op.end();
+    if (d.type === 'sculpt') d.op.end();
     if (d.type === 'points') { const hit = d.op.snapHit; d.op.end(); if (hit) this.toast('Pontos conectados'); }
     if (d.type === 'mid' || d.type === 'radius' || d.type === 'height' || d.type === 'opening') this.store.endGesture();
     if (d.type === 'marquee') {
@@ -275,5 +316,5 @@ export class Editor3D {
   }
 
   /** Chamar quando a ferramenta muda. */
-  refresh() { this.vp.setSelectMode(this.getTool() === 'select'); this.dirty = true; }
+  refresh() { this.vp.setSelectMode(this.getTool() === 'select'); this.dirty = true; if (this.getTool() !== 'sculpt') this.brushRing.visible = false; }
 }

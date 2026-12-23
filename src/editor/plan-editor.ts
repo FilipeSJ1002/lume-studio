@@ -3,11 +3,13 @@ import { type Vec2, v, add, sub, mul, dist, segDist, pointInPoly, quad, snapTo, 
 import type { Store, PointRef } from '../core/store';
 import { textureFor } from '../view3d/materials';
 import { PointsDrag, ShapesDrag, marqueeSelect, nearestVertex } from './selection-ops';
+import { SculptStroke, strokeMode } from './sculpt-ops';
+import { gridPoint } from '../core/terrain';
 import {
   type Shape, type Opening, toLocal, levelOf, outline, isWall, openingPlacement, OPENING_DEFAULTS, worldPoints, segmentCount, ctrlWorld, segmentMid, segmentLength, toWorld, bounds,
 } from '../core/scene';
 
-export type Tool = 'select' | 'pencil' | 'rect' | 'circle' | 'wall' | 'door' | 'window' | 'pan';
+export type Tool = 'select' | 'pencil' | 'rect' | 'circle' | 'wall' | 'door' | 'window' | 'sculpt' | 'pan';
 type Handle = { kind: 'vert' | 'mid' | 'radius'; i: number; p: Vec2 };
 type Drag =
   | { type: 'pan'; sx: number; sy: number; vx: number; vy: number }
@@ -16,6 +18,7 @@ type Drag =
   | { type: 'marquee'; a: Vec2; b: Vec2; additive: boolean }
   | { type: 'mid' | 'radius'; id: string; i: number }
   | { type: 'opening'; id: string }
+  | { type: 'sculpt'; op: SculptStroke }
   | { type: 'rect' | 'circle'; a: Vec2; b: Vec2 };
 
 const ACCENT = '#3ddc84';
@@ -83,6 +86,7 @@ export class PlanEditor {
   private get ordered() { return [...this.store.scene.shapes].sort((a, b) => a.elevation + a.height - (b.elevation + b.height)); }
   private shapeAt(p: Vec2) { return this.ordered.reverse().find(s => this.store.editable2D(s) && this.hit(s, p)) ?? null; }
   private handles(s: Shape): Handle[] {
+    if (s.terrain) return []; // terreno: relevo pela ferramenta Esculpir
     if (s.kind === 'circle') return [{ kind: 'radius', i: 0, p: toWorld(s, v(s.radius, 0)) }];
     const out: Handle[] = worldPoints(s).map((p, i) => ({ kind: 'vert' as const, i, p }));
     for (let i = 0; i < segmentCount(s); i++) out.push({ kind: 'mid', i, p: segmentMid(s, i) });
@@ -140,6 +144,12 @@ export class PlanEditor {
         return this.redraw();
       }
       if (tool === 'rect' || tool === 'circle') { const a = this.snap(p); this.drag = { type: tool, a, b: a }; return; }
+      if (tool === 'sculpt') {
+        const t = this.ordered.reverse().find(s => s.terrain && this.store.editable2D(s) && this.hit(s, p));
+        if (!t) return this.onToast('Clique sobre um terreno (crie um no painel ao lado)');
+        try { this.drag = { type: 'sculpt', op: new SculptStroke(st, t.id, strokeMode(st.brush, e), p) }; } catch (err) { this.onToast((err as Error).message); }
+        return;
+      }
       if (tool === 'door' || tool === 'window') {
         const w = this.wallAt(p);
         if (!w) return this.onToast('Clique sobre uma parede (linha ou forma no modo Paredes)');
@@ -181,7 +191,7 @@ export class PlanEditor {
       if (this.wallPts) return this.redraw();
       const d = this.drag;
       if (!d) {
-        if (this.tool === 'door' || this.tool === 'window') return this.redraw();
+        if (this.tool === 'door' || this.tool === 'window' || this.tool === 'sculpt') return this.redraw();
         if (this.tool === 'select') {
           const hh = this.handleAtAny(p), s = this.shapeAt(p);
           c.style.cursor = hh ? (hh.h.kind === 'mid' ? 'grab' : 'move') : s ? 'pointer' : 'default';
@@ -217,6 +227,7 @@ export class PlanEditor {
             return void st.exec({ cmd: 'setRadius', id: d.id, radius: r });
           }
           case 'opening': return void st.exec({ cmd: 'updateOpening', id: d.id, at: [p.x, p.y] });
+          case 'sculpt': d.op.dab(p); return this.redraw();
           case 'marquee': { const r = c.getBoundingClientRect(); d.b = v(e.clientX - r.left, e.clientY - r.top); return this.redraw(); }
           case 'rect': case 'circle': d.b = this.snap(p); return this.redraw();
         }
@@ -237,6 +248,7 @@ export class PlanEditor {
       if (d.type === 'shapes') d.op.end();
       if (d.type === 'points') { const hit = d.op.snapHit; d.op.end(); if (hit) this.onToast('Pontos conectados'); }
       if (d.type === 'mid' || d.type === 'radius' || d.type === 'opening') st.endGesture();
+      if (d.type === 'sculpt') d.op.end();
       if (d.type === 'marquee') {
         if (Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) < 4) { if (!d.additive) st.select(null); }
         else {
@@ -328,6 +340,11 @@ export class PlanEditor {
       this.stroke.forEach((p, i) => { const q = this.toScreen(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
       ctx.stroke();
     }
+    if (this.tool === 'sculpt') { // círculo do pincel
+      const q = this.toScreen(this.mouse), r = this.store.brush.radius * this.view.z;
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 0.35; ctx.beginPath(); ctx.arc(q.x, q.y, r / 2, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1;
+    }
     if ((this.tool === 'door' || this.tool === 'window') && !d) {
       const w = this.wallAt(this.mouse);
       if (w) { const o = { id: '_', kind: this.tool, at: toLocal(w, this.mouse), ...OPENING_DEFAULTS[this.tool] }; this.drawOpening(w, o, false, true); }
@@ -380,6 +397,7 @@ export class PlanEditor {
         pat.setTransform(new DOMMatrix([k, 0, 0, k, o.x, o.y]));
         ctx.save(); ctx.globalAlpha *= 0.55; ctx.fillStyle = pat; ctx.fill(); ctx.restore();
       } else { ctx.fillStyle = s.color + '26'; ctx.fill(); }
+      if (s.terrain) this.drawRelief(s);
     }
     ctx.strokeStyle = s.color; ctx.lineWidth = Math.max(1.5, s.thickness * this.view.z); ctx.stroke();
     if (s.closed && s.mode === 'solid' && s.profile !== 'flat') this.drawProfile(s);
@@ -426,6 +444,33 @@ export class PlanEditor {
       const hd = 10, ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
       line(p1, v(p1.x - hd * Math.cos(ang - 0.5), p1.y - hd * Math.sin(ang - 0.5))); line(p1, v(p1.x - hd * Math.cos(ang + 0.5), p1.y - hd * Math.sin(ang + 0.5)));
     }
+    ctx.restore();
+  }
+
+  /** Relevo do terreno: sombreamento (luz do noroeste) e curvas de nível a cada metro. */
+  private reliefCache = new Map<string, { key: string; img: HTMLCanvasElement }>();
+  private drawRelief(s: Shape) {
+    const t = s.terrain!, W = t.nx + 1, H = t.ny + 1;
+    let sum = 0; for (let k = 0; k < t.h.length; k += 1) sum = (sum * 31 + Math.round(t.h[k] * 100)) | 0;
+    const key = `${t.nx}x${t.ny}:${sum}`;
+    let e = this.reliefCache.get(s.id);
+    if (!e || e.key !== key) {
+      const img = document.createElement('canvas'); img.width = W; img.height = H;
+      const g = img.getContext('2d')!, data = g.createImageData(W, H), at = (i: number, j: number) => t.h[Math.max(0, Math.min(t.ny, j)) * W + Math.max(0, Math.min(t.nx, i))];
+      for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+        const dx = (at(i + 1, j) - at(i - 1, j)) / (2 * t.cell), dy = (at(i, j + 1) - at(i, j - 1)) / (2 * t.cell);
+        const shade = Math.max(-1, Math.min(1, -(dx + dy) * 0.9)), h = at(i, j);
+        const contour = Math.floor(h) !== Math.floor(at(i + 1, j)) || Math.floor(h) !== Math.floor(at(i, j + 1));
+        const o = (j * W + i) * 4, c = shade > 0 ? 255 : 0;
+        data.data[o] = data.data[o + 1] = data.data[o + 2] = contour ? 20 : c;
+        data.data[o + 3] = contour ? 110 : Math.round(Math.abs(shade) * 170);
+      }
+      g.putImageData(data, 0, 0); e = { key, img }; this.reliefCache.set(s.id, e);
+    }
+    const O = this.toScreen(toWorld(s, gridPoint(t, 0, 0))), X = this.toScreen(toWorld(s, gridPoint(t, 1, 0))), Y = this.toScreen(toWorld(s, gridPoint(t, 0, 1)));
+    const { ctx } = this; ctx.save(); this.tracePath(s); ctx.clip();
+    ctx.transform(X.x - O.x, X.y - O.y, Y.x - O.x, Y.y - O.y, O.x, O.y);
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(e.img, -0.5, -0.5);
     ctx.restore();
   }
 

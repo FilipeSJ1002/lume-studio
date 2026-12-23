@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
-import { type Shape, type Opening, outline, openingPlacement, isWall } from '../core/scene';
+import { type Shape, type Opening, outline, openingPlacement, isWall, toWorld } from '../core/scene';
+import { gridPoint } from '../core/terrain';
 import { type Vec2, v, offsetPolyline, offsetClosed, signedArea, clipHalfPlane, centroid } from '../core/geometry';
 
 const toShape = (pts: Vec2[]) => new THREE.Shape(pts.map(p => new THREE.Vector2(p.x, -p.y)));
@@ -97,7 +98,57 @@ function roundSolid(s: Shape, h: number) {
   return g;
 }
 
+/** Terreno: superfície da grade (normais suaves) + laterais até a base + fundo. */
+function terrainGeometry(s: Shape) {
+  const t = s.terrain!, base = Math.max(0.01, s.height), W = t.nx + 1;
+  const wp = (i: number, j: number) => toWorld(s, gridPoint(t, i, j)), hy = (i: number, j: number) => base + t.h[j * W + i];
+  const pos: number[] = [], uv: number[] = [], index: number[] = [];
+  for (let j = 0; j <= t.ny; j++) for (let i = 0; i <= t.nx; i++) { const p = wp(i, j); pos.push(p.x, hy(i, j), p.y); uv.push(p.x, p.y); }
+  for (let j = 0; j < t.ny; j++) for (let i = 0; i < t.nx; i++) {
+    const a = j * W + i, b = a + 1, c = a + W, d = c + 1;
+    index.push(a, c, b, b, c, d);
+  }
+  const top = new THREE.BufferGeometry();
+  top.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  top.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  top.setIndex(index);
+  // garante topo virado para cima mesmo se a forma foi espelhada
+  top.computeVertexNormals();
+  if ((top.getAttribute('normal') as THREE.BufferAttribute).getY(0) < 0) { index.reverse(); top.setIndex(index); top.computeVertexNormals(); }
+  // laterais e fundo
+  const sp: number[] = [], su: number[] = [];
+  const c0 = toWorld(s, v(0, 0));
+  const quad = (p: Vec2, q: Vec2, hp: number, hq: number, u0: number, u1: number) => {
+    let A = [p.x, 0, p.y], B = [q.x, 0, q.y], C = [q.x, hq, q.y], D = [p.x, hp, p.y], ua = [u0, 0], ub = [u1, 0], uc = [u1, hq], ud = [u0, hp];
+    const e = [B[0] - A[0], B[2] - A[2]], n = [e[1], -e[0]], m = [(p.x + q.x) / 2 - c0.x, (p.y + q.y) / 2 - c0.y];
+    if (n[0] * m[0] + n[1] * m[1] < 0) { [A, B, C, D] = [B, A, D, C]; [ua, ub, uc, ud] = [ub, ua, ud, uc]; }
+    sp.push(...A, ...B, ...C, ...A, ...C, ...D); su.push(...ua, ...ub, ...uc, ...ua, ...uc, ...ud);
+  };
+  const edge = (pts: [number, number][]) => {
+    let u = 0;
+    for (let k = 0; k < pts.length - 1; k++) {
+      const [i0, j0] = pts[k], [i1, j1] = pts[k + 1], p = wp(i0, j0), q = wp(i1, j1), L = Math.hypot(q.x - p.x, q.y - p.y);
+      quad(p, q, hy(i0, j0), hy(i1, j1), u, u + L); u += L;
+    }
+  };
+  const row = (j: number) => Array.from({ length: t.nx + 1 }, (_, i) => [i, j] as [number, number]);
+  const col = (i: number) => Array.from({ length: t.ny + 1 }, (_, j) => [i, j] as [number, number]);
+  edge(row(0)); edge(row(t.ny)); edge(col(0)); edge(col(t.nx));
+  const sides = new THREE.BufferGeometry();
+  sides.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+  sides.setAttribute('uv', new THREE.Float32BufferAttribute(su, 2));
+  sides.computeVertexNormals();
+  const bottom = new THREE.BufferGeometry(), [a, b, c, d] = [wp(0, 0), wp(t.nx, 0), wp(t.nx, t.ny), wp(0, t.ny)];
+  const bp = [a, b, c, a, c, d].flatMap(p => [p.x, 0, p.y]);
+  bottom.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3));
+  bottom.setAttribute('uv', new THREE.Float32BufferAttribute([a, b, c, a, c, d].flatMap(p => [p.x, p.y]), 2));
+  bottom.computeVertexNormals();
+  if ((bottom.getAttribute('normal') as THREE.BufferAttribute).getY(0) > 0) { const arr = bottom.getAttribute('position').array as Float32Array; const tmp = arr.slice(3, 6); arr.set(arr.slice(6, 9), 3); arr.set(tmp, 6); const t2 = arr.slice(12, 15); arr.set(arr.slice(15, 18), 12); arr.set(t2, 15); bottom.computeVertexNormals(); }
+  return mergeGeometries([top.toNonIndexed(), sides, bottom], false)!;
+}
+
 function baseGeometry(s: Shape): THREE.BufferGeometry {
+  if (s.terrain) return terrainGeometry(s);
   const h = Math.max(0.01, s.height);
   if (s.kind === 'circle') {
     if (s.mode === 'walls') {
@@ -154,7 +205,7 @@ function cutOpenings(g: THREE.BufferGeometry, s: Shape) {
 
 // ---- cache: geometria só é refeita quando a forma muda de verdade ----
 const cache = new Map<string, { geo: THREE.BufferGeometry; edges: THREE.BufferGeometry }>();
-const geoKey = (s: Shape) => JSON.stringify([s.kind, s.closed, s.points, s.ctrl, s.radius, s.x, s.y, s.rotation, s.scale, s.thickness, s.height, s.mode, s.openings, s.profile, s.steps, s.dir]);
+const geoKey = (s: Shape) => JSON.stringify([s.kind, s.closed, s.points, s.ctrl, s.radius, s.x, s.y, s.rotation, s.scale, s.thickness, s.height, s.mode, s.openings, s.profile, s.steps, s.dir, s.terrain]);
 
 export function buildGeometry(s: Shape) {
   const key = geoKey(s);
@@ -162,7 +213,8 @@ export function buildGeometry(s: Shape) {
   if (e) { cache.delete(key); cache.set(key, e); return e; }
   let geo = baseGeometry(s);
   if (isWall(s) && s.openings.length) { try { geo = cutOpenings(geo, s); } catch { /* mantém a parede inteira se o corte falhar */ } }
-  e = { geo, edges: new THREE.EdgesGeometry(geo, 25) };
+  // terreno: sem linhas de aresta (o relevo viraria um emaranhado de linhas)
+  e = { geo, edges: s.terrain ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(geo, 25) };
   cache.set(key, e);
   if (cache.size > 400) { const [k, old] = cache.entries().next().value!; cache.delete(k); old.geo.dispose(); old.edges.dispose(); }
   return e;

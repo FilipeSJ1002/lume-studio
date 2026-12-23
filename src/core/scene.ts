@@ -1,4 +1,5 @@
 import { type Vec2, v, add, sub, mul, centroid, quad, dist } from './geometry';
+import { type TerrainGrid, sampleLocal } from './terrain';
 
 export type ShapeKind = 'poly' | 'circle';
 export const MATERIALS = ['flat', 'concrete', 'brick', 'stone', 'wood', 'tiles', 'metal', 'ground'] as const;
@@ -55,6 +56,8 @@ export interface Shape {
   dir: number;
   /** Grupo: formas com o mesmo id de grupo são selecionadas e movidas juntas ('' = sem grupo). */
   group: string;
+  /** Terreno com relevo (grade de alturas); null para formas comuns. */
+  terrain: TerrainGrid | null;
 }
 
 export type Profile = 'flat' | 'stairs' | 'ramp' | 'roof' | 'cone' | 'dome' | 'sphere';
@@ -87,7 +90,7 @@ export function normalizeScene(raw: Partial<Scene>): Scene {
     material: s.material ?? 'flat',
     variation: s.variation ?? 0.35,
     wear: s.wear ?? 0,
-    openings: s.openings ?? [], profile: s.profile ?? 'flat', steps: s.steps ?? 12, dir: s.dir ?? 0, group: s.group ?? '',
+    openings: s.openings ?? [], profile: s.profile ?? 'flat', steps: s.steps ?? 12, dir: s.dir ?? 0, group: s.group ?? '', terrain: s.terrain ?? null,
     ctrl: s.ctrl ?? s.points.map(() => null),
   })) as Shape[];
   return { shapes, levels, nextId: raw.nextId ?? shapes.length + 1 };
@@ -121,6 +124,8 @@ export const findOpening = (scene: Scene, id: string) => {
 };
 
 export const baseY = (scene: Scene, s: Shape) => levelOf(scene, s).elevation + s.elevation;
+/** Altura do topo da forma num ponto do mundo, relativa ao andar (considera o relevo do terreno). */
+export const topAt = (s: Shape, p: Vec2) => s.elevation + s.height + (s.terrain ? sampleLocal(s.terrain, toLocal(s, p)) : 0);
 
 export const DEFAULT_STYLE = { color: '#3ddc84', thickness: 0.15, height: 2.5, elevation: 0 };
 
@@ -141,7 +146,7 @@ export function createShape(scene: Scene, o: ShapeInit): Shape {
     height: o.height ?? (o.closed || o.kind === 'circle' ? 0.2 : DEFAULT_STYLE.height),
     elevation: o.elevation ?? 0, mode: o.mode ?? 'solid',
     level: o.level ?? scene.levels[0].id, material: o.material ?? 'flat', variation: o.variation ?? 0.35, wear: o.wear ?? 0,
-    openings: [], profile: o.profile ?? 'flat', steps: o.steps ?? 12, dir: o.dir ?? 0, group: '',
+    openings: [], profile: o.profile ?? 'flat', steps: o.steps ?? 12, dir: o.dir ?? 0, group: '', terrain: null,
   };
   if (o.kind === 'circle') {
     if (!o.center || !o.radius) throw new Error('círculo precisa de center e radius');
