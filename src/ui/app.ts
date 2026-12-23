@@ -459,6 +459,7 @@ export function mountApp(root: HTMLElement, store: Store) {
         <button id="pMirX" title="Espelhar esquerda ↔ direita">${icons.mirrorX}</button>
         <button id="pMirY" title="Espelhar frente ↔ trás">${icons.mirrorY}</button>
         <button id="pSave" title="Guardar na biblioteca para reutilizar">${icons.save}Salvar como peça</button>
+        ${list.some(x => x.closed && x.mode === 'walls' && !x.terrain) ? `<button id="pFloor" title="Piso de madeira por dentro das paredes, com nome e área do cômodo">${icons.rect}Criar piso</button>` : ''}
         ${list.some(x => x.closed && x.mode === 'walls' && !x.terrain) && !list.some(x => x.profile === 'roof') ? `<button id="pRoof" title="Telhado de duas águas sobre as paredes, com beiral">${icons.roof}Telhado automático</button>` : ''}</div>
       <div class="row"><label>Repetir em série</label><div class="inl">
         <input type="number" id="rCount" min="2" max="100" value="${repeatState.count}" title="Quantidade total">
@@ -544,6 +545,8 @@ export function mountApp(root: HTMLElement, store: Store) {
         toast(`${new Set(store.lastCreated.map(id => store.find(id)?.group || id)).size} peça(s) ao longo da linha`);
       });
     }
+    const pFloor = document.getElementById('pFloor');
+    if (pFloor) pFloor.onclick = () => safe(() => { store.exec({ cmd: 'floor', ids }); toast('Piso criado · troque o material no painel (cerâmica, pedra...)'); });
     if (pRoof) pRoof.onclick = () => safe(() => { store.exec({ cmd: 'roof', ids }); toast('Telhado criado · ajuste altura e material no painel'); });
     $('pMirX').onclick = () => safe(() => store.exec({ cmd: 'mirror', ids, axis: 'x' }));
     $('pMirY').onclick = () => safe(() => store.exec({ cmd: 'mirror', ids, axis: 'y' }));

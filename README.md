@@ -28,6 +28,7 @@ npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 - **Planta de casa**: marque qualquer piso ou cômodo como *Cômodo* e a planta mostra o nome e a área (m²). A peça *Casa 2 quartos* já vem com sala, cozinha, quartos, banheiro, portas e janelas, pronta para editar.
 - **Móveis de casa**: sofá, rack com TV, guarda-roupa, bancada de cozinha, geladeira, vaso sanitário, pia, box com chuveiro, tapete e vaso com planta.
 - **Telhado automático**: selecione as paredes da casa e um clique cria o telhado de duas águas com beiral, no sentido certo, mesmo com a casa girada.
+- **Criar piso**: com um cômodo de paredes selecionado, gera o piso por dentro, com nome e área útil.
 - **Cotas** (botão no topo): comprimento de cada parede escrito ao lado dela, também na imagem exportada da planta.
 - **Colocar ao longo da linha**: selecione uma linha (rua, trilha, divisa) e coloque cerca, muro, postes, árvores ou tochas seguindo o desenho, dos dois lados se quiser.
 - **Ver o dia passar** (Ambiente): o ciclo de 24 h em ~48 s, sem mudar a hora salva.

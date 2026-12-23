@@ -44,3 +44,18 @@ describe('along em curva', () => {
     expect(n).toBeGreaterThanOrEqual(5); expect(n).toBeLessThanOrEqual(7); // ~23 m de arco
   });
 });
+
+describe('floor: piso automático do cômodo', () => {
+  it('ocupa a área útil por dentro das paredes e leva o nome do cômodo', async () => {
+    const { outline } = await import('../src/core/scene');
+    const { signedArea } = await import('../src/core/geometry');
+    const st = new Store();
+    const [w] = st.exec({ cmd: 'wall', points: [[0, 0], [5, 0], [5, 4], [0, 4]], closed: true, thickness: 0.2 });
+    st.exec({ cmd: 'update', id: w!, name: 'Quarto', room: true });
+    const [f] = st.exec({ cmd: 'floor', ids: [w!] });
+    const s = st.find(f!)!;
+    expect(Math.abs(signedArea(outline(s, 4)))).toBeCloseTo(4.8 * 3.8, 1);
+    expect(s.room).toBe(true); expect(s.name).toBe('Quarto'); expect(st.find(w!)!.room).toBe(false);
+    expect(() => st.exec({ cmd: 'floor', ids: [f!] })).toThrow();
+  });
+});

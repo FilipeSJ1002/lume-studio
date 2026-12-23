@@ -47,6 +47,7 @@ export type Command =
   | { cmd: 'scatter'; prefabs: string[]; count: number; on?: string; area?: [number, number, number, number]; seed?: number; spacing?: number; scaleMin?: number; scaleMax?: number; level?: string }
   | { cmd: 'place'; prefab?: string; shapes?: Shape[]; at?: XY; rotation?: number; scale?: number; group?: boolean | 'keep'; level?: string; onTop?: boolean; carve?: boolean }
   | { cmd: 'along'; prefab: string; path?: string; points?: XY[]; spacing?: number; sides?: 'center' | 'both' | 'left' | 'right'; offset?: number; align?: boolean; level?: string }
+  | ({ cmd: 'floor'; ids: string[] } & StyleProps)
   | { cmd: 'array'; ids: string[]; count: number; dx?: number; dy?: number; rotate?: number }
   | { cmd: 'mirror'; ids: string[]; axis: 'x' | 'y'; about?: number }
   | ({ cmd: 'terrain'; x: number; y: number; w: number; h: number; cell?: number; hills?: number; seed?: number; size?: number } & StyleProps)
@@ -455,6 +456,26 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       if (!Number.isFinite(c.amount)) throw new Error('amount deve ser um número');
       sculptGrid(s.terrain, { at: c.at ? toLocal(s, P(c.at)) : v(0, 0), radius: c.at ? (c.radius ?? 3) / s.scale : 0, amount: c.amount, mode, target: c.target, seed: c.seed, size: c.size }, -s.height + 0.02);
       return s.id;
+    }
+    case 'floor': {
+      // piso por dentro de cada cômodo de paredes fechado (ocupa a área útil, sem entrar nas paredes)
+      const bases = uniq(c.ids).map(find).filter(s => s.closed && s.mode === 'walls' && !s.terrain);
+      if (!bases.length) throw new Error('floor precisa de paredes fechadas (cômodo desenhado com a ferramenta Parede)');
+      let first: string | null = null;
+      for (const b of bases) {
+        const pts = offsetClosed(outline(b, 16), -b.thickness / 2);
+        if (pts.length < 3 || Math.abs(signedArea(pts)) < 0.05) continue;
+        const st: StyleProps = { material: 'wood', color: '#a8794e', variation: 0.5, height: 0.06, name: b.name || 'Cômodo', ...pickStyle(c) };
+        const id = apply(scene, { cmd: 'add', shape: 'poly', closed: true, points: pts.map(p => [p.x, p.y] as XY), ...st,
+          mode: 'solid', profile: 'flat', elevation: st.elevation ?? b.elevation, level: b.level, rotation: 0, scale: 1, room: true }, ctx)!;
+        const r = find(id);
+        if (b.rotation) { const w = r.points.map(p => toWorld(r, p)); r.rotation = b.rotation; r.points = w.map(p => toLocal(r, p)); }
+        if (b.group) r.group = b.group;
+        b.room = false; // o nome e a área passam para o piso
+        first ??= id;
+      }
+      if (!first) throw new Error('cômodo pequeno demais para piso');
+      return first;
     }
     case 'roof': {
       // telhado de duas águas sobre o maior contorno fechado selecionado (casa de paredes ou bloco)
