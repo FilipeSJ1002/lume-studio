@@ -44,6 +44,7 @@ então o que um humano faz com o mouse uma IA consegue fazer por texto, e vice-v
 | `roof` | `ids, overhang?, slope?, ...estilo` | Telhado de duas águas sobre o maior contorno fechado (paredes da casa); beiral padrão 0,4 m, inclinação 30° |
 | `paint` | `id, layer, at? \| points?, radius?, amount?` | Pinta o solo do terreno: `dirt` (terra/caminho), `sand`, `rock`, `grass`, `snow`; `erase` apaga. `points` pinta um caminho |
 | `scatter` | `prefabs, count, on? \| area?, spacing?, seed?` | Espalha peças ao acaso (floresta, pedras), desviando de casas, água e caminhos |
+| `along` | `prefab, path? \| points?, spacing?, sides?, offset?, align?` | Peças ao longo de um caminho: cerca, muro, postes ou árvores seguindo uma linha; `sides: "both"` põe dos dois lados (ex.: rua) |
 | `setEnv` | `time?, sky?, fog?` | Ambiente da vista 3D: hora 0–24, céu realista, névoa 0..1 |
 | `addLevel` / `updateLevel` / `removeLevel` | `name, elevation, visible, locked` | Andares |
 

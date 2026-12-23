@@ -48,6 +48,7 @@ export function mountApp(root: HTMLElement, store: Store) {
     <button id="tGrid" title="Grade (G)">${icons.grid}Grade</button>
     <button id="tSnap" title="Ímã na grade (S)">${icons.magnet}Ímã</button>
     <button id="tSmart" title="Correção inteligente de retas">${icons.smart}Retas inteligentes</button>
+    <button id="tDims" title="Cotas: comprimento de cada parede na planta">${icons.measure}Cotas</button>
     <div class="spacer"></div>
     <div class="seg" id="viewSeg">
       <button data-v="2d" title="Planta (1)">2D</button><button data-v="split" title="Dividido (2)">Dividido</button><button data-v="3d" title="3D (3)">3D</button>
@@ -136,19 +137,22 @@ export function mountApp(root: HTMLElement, store: Store) {
     el.innerHTML = `<div class="row"><label>Hora do dia <span id="eTv">${hhmm(env.time)}</span></label><input type="range" id="eT" min="0" max="24" step="0.25" value="${env.time}">
         <div class="ticks"><span>0h</span><span>6h</span><span>12h</span><span>18h</span><span>24h</span></div></div>
       <div class="row btns">${[['Manhã', 8], ['Meio-dia', 12.5], ['Tarde', 16.5], ['Pôr do sol', 17.6], ['Noite', 22]].map(([n, t]) => `<button data-t="${t}">${n}</button>`).join('')}</div>
+      <div class="row btns"><button id="ePlay" class="${view3d.dayPreview !== null ? 'on' : ''}" title="Pré-visualiza o ciclo de 24 h (a hora salva não muda)">${view3d.dayPreview !== null ? '■ Parar' : '▶ Ver o dia passar'}</button></div>
       <div class="row"><label>Névoa <span id="eFv">${Math.round(env.fog * 100)}%</span></label><input type="range" id="eF" min="0" max="1" step="0.05" value="${env.fog}"></div>
       <div class="row"><label class="chk"><input type="checkbox" id="eS" ${env.sky ? 'checked' : ''}> Céu realista <span style="color:var(--muted)">(desligado: fundo escuro de editor)</span></label></div>
       <div class="help">À noite, formas com <b>Brilho</b> (postes, tochas) acendem e iluminam em volta.</div>`;
     const slide = (id: string, key: 'time' | 'fog', label: (n: number) => string) => {
       const inp = $<HTMLInputElement>(id);
-      inp.onpointerdown = () => store.beginGesture();
+      inp.onpointerdown = () => { if (view3d.dayPreview !== null) { view3d.playDay(false); $('ePlay').classList.remove('on'); $('ePlay').textContent = '▶ Ver o dia passar'; } store.beginGesture(); };
       inp.oninput = () => { $(id + 'v').textContent = label(+inp.value); safe(() => store.exec({ cmd: 'setEnv', [key]: +inp.value })); };
       inp.onchange = () => store.endGesture();
     };
     slide('eT', 'time', hhmm); slide('eF', 'fog', n => Math.round(n * 100) + '%');
-    el.querySelectorAll<HTMLElement>('[data-t]').forEach(b => (b.onclick = () => safe(() => { store.exec({ cmd: 'setEnv', time: +b.dataset.t!, sky: true }); renderEnv(); })));
+    el.querySelectorAll<HTMLElement>('[data-t]').forEach(b => (b.onclick = () => safe(() => { view3d.playDay(false); store.exec({ cmd: 'setEnv', time: +b.dataset.t!, sky: true }); renderEnv(); })));
+    $('ePlay').onclick = () => { view3d.playDay(view3d.dayPreview === null); renderEnv(); };
     $<HTMLInputElement>('eS').onchange = e => safe(() => store.exec({ cmd: 'setEnv', sky: (e.target as HTMLInputElement).checked }));
   };
+  view3d.onFrame.push(() => { if (view3d.dayPreview !== null && $('envPop').classList.contains('open')) { const e = document.getElementById('eTv'); if (e) e.textContent = hhmm(view3d.dayPreview); } });
   $('bEnv').onclick = () => { const open = !$('envPop').classList.contains('open'); if (open) renderEnv(); $('envPop').classList.toggle('open', open); $('bEnv').classList.toggle('on', open); };
   walk.onChange = on => { $('bWalk').classList.toggle('on', on); $('bWalk').innerHTML = `${icons.walk}${on ? 'Sair (Esc)' : 'Caminhar'}`; };
   $('bWalk').onclick = () => {
@@ -162,6 +166,7 @@ export function mountApp(root: HTMLElement, store: Store) {
     $('tGrid').classList.toggle('on', store.settings.grid);
     $('tSnap').classList.toggle('on', store.settings.snap);
     $('tSmart').classList.toggle('on', store.settings.smart);
+    $('tDims').classList.toggle('on', store.settings.dims);
     $<HTMLButtonElement>('undo').disabled = !store.canUndo;
     $<HTMLButtonElement>('redo').disabled = !store.canRedo;
     $('stCount').textContent = `${store.scene.shapes.length} forma(s)`;
@@ -169,6 +174,7 @@ export function mountApp(root: HTMLElement, store: Store) {
   $('tGrid').onclick = () => store.setSetting('grid', !store.settings.grid);
   $('tSnap').onclick = () => store.setSetting('snap', !store.settings.snap);
   $('tSmart').onclick = () => store.setSetting('smart', !store.settings.smart);
+  $('tDims').onclick = () => store.setSetting('dims', !store.settings.dims);
   $('undo').onclick = () => store.undo();
   $('redo').onclick = () => store.redo();
   $('bClear').onclick = () => { if (store.scene.shapes.length) { store.exec({ cmd: 'clear' }); toast('Tudo apagado · Ctrl+Z desfaz'); } };
@@ -339,6 +345,15 @@ export function mountApp(root: HTMLElement, store: Store) {
   const SCULPT_NAMES: Record<SculptMode, string> = { raise: 'Subir', lower: 'Descer', smooth: 'Suavizar', flatten: 'Aplanar', noise: 'Morros' };
   const newTerrain = { w: 40, d: 40, cell: 1, hills: true };
   const terrains = () => store.scene.shapes.filter(x => x.terrain && x.level === store.activeLevel);
+  const ALONG_SETS: { name: string; prefab: string; gap: number; sides: 'center' | 'both' }[] = [
+    { name: 'Cerca', prefab: 'fence', gap: 4, sides: 'center' },
+    { name: 'Muro de pedra', prefab: 'wallStone', gap: 6, sides: 'center' },
+    { name: 'Postes (dois lados)', prefab: 'lamp', gap: 12, sides: 'both' },
+    { name: 'Árvores (dois lados)', prefab: 'tree', gap: 7, sides: 'both' },
+    { name: 'Pinheiros', prefab: 'pine', gap: 4, sides: 'center' },
+    { name: 'Arbustos', prefab: 'bush', gap: 2.5, sides: 'center' },
+    { name: 'Tochas (dois lados)', prefab: 'torch', gap: 6, sides: 'both' },
+  ];
   const SCATTER_SETS = [
     { name: 'Floresta de pinheiros', prefabs: ['pine', 'pine', 'pine', 'tree'], spacing: 2.2 },
     { name: 'Bosque', prefabs: ['tree', 'tree', 'bush', 'pine'], spacing: 2.6 },
@@ -425,6 +440,8 @@ export function mountApp(root: HTMLElement, store: Store) {
         <button id="tSculpt">${icons.sculpt}Esculpir (T)</button><button id="tHillsAll" title="Soma morros aleatórios no terreno todo">Gerar morros</button><button id="tFlat" title="Zera o relevo">Aplanar tudo</button></div></div>
       <div class="row"><label>Espalhar vegetação</label><div class="inl"><select id="scKind">${SCATTER_SETS.map((x, i) => `<option value="${i}">${x.name}</option>`).join('')}</select>
         <input type="number" id="scN" min="1" max="400" value="25" title="Quantidade"><button id="scGo" title="Espalha ao acaso, desviando de casas, água e caminhos">Espalhar</button></div></div>` : ''}
+      ${!multi && !s.terrain && s.kind === 'poly' ? `<div class="row"><label>Colocar ao longo da linha</label><div class="inl"><select id="alKind">${ALONG_SETS.map((x, i) => `<option value="${i}">${x.name}</option>`).join('')}</select>
+        <input type="number" id="alGap" min="0.5" max="50" step="0.5" value="${ALONG_SETS[0].gap}" title="Distância entre peças (m)"><button id="alGo" title="Coloca as peças seguindo o desenho">Colocar</button></div></div>` : ''}
       <div class="row"><label>Material</label><div class="mats">${matButtons(list)}</div></div>
       ${list.some(x => x.material !== 'flat') ? slider('variation', 'Variação de pigmento', 0, 1, 0.05, s.variation, FMT.variation) : ''}
       ${slider('wear', 'Desgaste / sujeira', 0, 1, 0.05, s.wear, FMT.wear)}
@@ -517,6 +534,16 @@ export function mountApp(root: HTMLElement, store: Store) {
     document.getElementById('pGroup')?.addEventListener('click', () => groupSel());
     document.getElementById('pUngroup')?.addEventListener('click', () => ungroupSel());
     const pRoof = document.getElementById('pRoof');
+    const alGo = document.getElementById('alGo');
+    if (alGo) {
+      const kind = $<HTMLSelectElement>('alKind'), gap = $<HTMLInputElement>('alGap');
+      kind.onchange = () => (gap.value = String(ALONG_SETS[+kind.value].gap));
+      alGo.onclick = () => safe(() => {
+        const set = ALONG_SETS[+kind.value];
+        store.exec({ cmd: 'along', path: s.id, prefab: set.prefab, spacing: Math.max(0.5, +gap.value || set.gap), sides: set.sides });
+        toast(`${new Set(store.lastCreated.map(id => store.find(id)?.group || id)).size} peça(s) ao longo da linha`);
+      });
+    }
     if (pRoof) pRoof.onclick = () => safe(() => { store.exec({ cmd: 'roof', ids }); toast('Telhado criado · ajuste altura e material no painel'); });
     $('pMirX').onclick = () => safe(() => store.exec({ cmd: 'mirror', ids, axis: 'x' }));
     $('pMirY').onclick = () => safe(() => store.exec({ cmd: 'mirror', ids, axis: 'y' }));

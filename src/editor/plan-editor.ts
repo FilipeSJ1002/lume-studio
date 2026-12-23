@@ -366,6 +366,7 @@ export class PlanEditor {
     ctx.globalAlpha = 1;
     if (this.store.level.visible)
       for (const s of ord) if (s.level === act) this.drawShape(s, !this.printSize && this.store.isSelected(s.id), !this.printSize && s.id === this.hover);
+    if (this.store.level.visible && this.store.settings.dims) for (const s of ord) if (s.level === act && isWall(s) && !s.terrain && s.height >= 1.8) this.drawDims(s); // só paredes de verdade (cerca, rua e meio-fio não)
     if (this.store.level.visible) for (const s of ord) if (s.level === act && s.room && s.closed) this.drawRoomLabel(s);
     if (this.printSize) return;
     const d = this.drag;
@@ -605,6 +606,30 @@ export class PlanEditor {
       if (!ctrlWorld(s, i)) t += ` · ${Math.round((-Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI)}°`;
       this.label(segmentMid(s, i), t);
     }
+  }
+
+  /** Cotas: comprimento de cada trecho de parede, escrito ao longo dela, do lado de fora. */
+  private drawDims(s: Shape) {
+    const w = worldPoints(s), n = w.length, c = centroid(w), { ctx } = this;
+    const k = this.printSize ? Math.max(1, Math.min(3, this.view.z / 40)) : 1;
+    ctx.save(); ctx.font = `${10.5 * k}px Inter, system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (let i = 0; i < segmentCount(s); i++) {
+      if (ctrlWorld(s, i)) continue; // curva: a cota fica para a trena
+      const a = w[i], b = w[(i + 1) % n], L = dist(a, b);
+      if (L * this.view.z < 46 * k) continue; // curto demais na tela
+      const d = v((b.x - a.x) / L, (b.y - a.y) / L); let nrm = v(-d.y, d.x);
+      const m = lerp(a, b, 0.5);
+      if (s.closed && (nrm.x * (m.x - c.x) + nrm.y * (m.y - c.y)) < 0) nrm = mul(nrm, -1); // para fora do cômodo
+      const q = this.toScreen(add(m, mul(nrm, s.thickness / 2))), off = 10 * k;
+      ctx.save(); ctx.translate(q.x + nrm.x * off, q.y + nrm.y * off);
+      let ang = Math.atan2(d.y, d.x); if (ang > Math.PI / 2 || ang < -Math.PI / 2) ang += Math.PI; // texto sempre de pé
+      ctx.rotate(ang);
+      const t = `${L.toFixed(2).replace('.', ',')}`; const tw = ctx.measureText(t).width + 6 * k;
+      ctx.fillStyle = 'rgba(13,15,16,.78)'; ctx.fillRect(-tw / 2, -7 * k, tw, 14 * k);
+      ctx.fillStyle = '#9fb4a8'; ctx.fillText(t, 0, 0.5 * k);
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   /** Cômodo: nome e área no centro (área útil, descontando meia parede quando é contorno de paredes). */

@@ -24,6 +24,8 @@ export const TEMPLATES: Template[] = [
         { cmd: 'place', prefab: 'tree', at: [-7, 6] }, { cmd: 'place', prefab: 'bush', at: [6.5, 6.5] }, { cmd: 'place', prefab: 'bush', at: [-7.5, -6] },
         { cmd: 'rect', x: -3.1, y: 4.1, w: 1.2, h: 4.8, height: 0.06, material: 'stone', color: '#a29b8f', name: 'calçada' },
       ]);
+      // cerca em volta do jardim, com portão aberto na calçada
+      run({ cmd: 'along', prefab: 'fence', points: [[-3.3, 8.7], [-8.7, 8.7], [-8.7, -7.7], [8.7, -7.7], [8.7, 8.7], [-1.7, 8.7]] });
       void lawn;
     },
   },

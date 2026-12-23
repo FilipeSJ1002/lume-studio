@@ -44,6 +44,7 @@ export const API_SPEC = {
     setEnv: { time: 'hora 0..24', sky: 'céu realista (bool)', fog: 'névoa 0..1' },
     group: { ids: '[id, ...] (2 ou mais): passam a ser selecionadas e movidas juntas' },
     ungroup: { ids: '[id, ...]: desfaz os grupos dessas formas' },
+    along: { prefab: 'peça (fence, lamp, tree, pine, torch...)', path: 'id de uma linha/forma (ou points [[x,y],...])', spacing: 'distância entre peças (m; cerca: 4)', sides: 'center | both | left | right', offset: 'afastamento lateral (m)', align: 'gira a peça na direção do caminho (padrão true)' },
     array: { ids: '[id, ...]', count: 'total de itens incluindo o original (2..200)', dx: 'passo em x (m)', dy: 'passo em y (m)', rotate: 'graus por cópia, girando em volta do centro do conjunto' },
     mirror: { ids: '[id, ...]', axis: "'x' (esquerda↔direita) | 'y' (frente↔trás)", about: 'coordenada do eixo (padrão: centro do conjunto)' },
     clear: {},

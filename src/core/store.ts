@@ -5,7 +5,7 @@ import type { Vec2 } from './geometry';
 import type { SculptMode, PaintLayer } from './terrain';
 import { worldPoints } from './scene';
 
-export interface Settings { grid: boolean; snap: boolean; smart: boolean; gridStep: number }
+export interface Settings { grid: boolean; snap: boolean; smart: boolean; gridStep: number; dims: boolean }
 
 /** Referência a um ponto: forma + índice do vértice. */
 export interface PointRef { id: string; i: number }
@@ -26,7 +26,7 @@ export class Store {
   lastCreated: string[] = [];
   /** Andar onde se desenha agora. */
   activeLevel = 'L1';
-  settings: Settings = { grid: true, snap: true, smart: true, gridStep: 0.5 };
+  settings: Settings = { grid: true, snap: true, smart: true, gridStep: 0.5, dims: true };
   private undoStack: string[] = [];
   private redoStack: string[] = [];
   private listeners = new Set<Listener>();

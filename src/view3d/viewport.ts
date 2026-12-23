@@ -134,8 +134,14 @@ export class Viewport3D {
   }
 
   /** Céu, sol, névoa e lâmpadas conforme a hora do dia. Sem céu: o fundo escuro de editor. */
+  /** Ver o dia passar: hora de pré-visualização (não muda a cena). null = usa a hora salva. */
+  dayPreview: number | null = null;
+  private lastFrame = performance.now();
+  /** Liga/desliga o ciclo do dia (24 h em ~48 s). */
+  playDay(on: boolean) { this.dayPreview = on ? this.store.scene.env.time : null; this.dirty = true; }
+
   private applyEnv() {
-    const env = this.store.scene.env, sun = this.sun, hemi = this.hemi;
+    const env = this.dayPreview === null ? this.store.scene.env : { ...this.store.scene.env, time: this.dayPreview, sky: true }, sun = this.sun, hemi = this.hemi;
     // sol nasce a leste (+x) às 6h, sobe até ~70° ao meio-dia e se põe a oeste às 18h
     const az = ((env.time - 6) / 12) * Math.PI, elev = Math.sin(az) * (70 * Math.PI) / 180;
     const dir = new THREE.Vector3(Math.cos(az) * Math.cos(elev), Math.sin(elev), 0.35).normalize();
@@ -235,6 +241,13 @@ export class Viewport3D {
 
   private loop = () => {
     requestAnimationFrame(this.loop);
+    const now = performance.now(), dt = Math.min(0.1, (now - this.lastFrame) / 1000); this.lastFrame = now;
+    if (this.dayPreview !== null) {
+      this.dayPreview = (this.dayPreview + dt * 0.5) % 24; // meia hora por segundo
+      const was = Math.round(this.night * 10);
+      this.applyEnv();
+      if (Math.round(this.night * 10) !== was) this.dirty = true; // brilho das lâmpadas acompanha a noite
+    }
     if (this.dirty) { this.rebuild(); this.dirty = false; }
     if (!this.host.clientWidth) return;
     if (!this.freeCamera) this.controls.update();

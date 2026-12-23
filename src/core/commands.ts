@@ -2,7 +2,7 @@
  * Sistema de comandos: a única forma de alterar a cena.
  * A interface, a API para IA e (futuramente) a colaboração usam os mesmos comandos.
  */
-import { type Vec2, v, add, pointInPoly, segDist, offsetClosed, signedArea } from './geometry';
+import { type Vec2, v, add, mul, dist, lerp, pointInPoly, segDist, offsetClosed, signedArea } from './geometry';
 import { type Scene, type Shape, type MaterialKind, type Profile, type Opening, type OpeningKind, MATERIALS, PROFILES, OPENING_DEFAULTS, isWall, findOpening, openingPlacement, createShape, toLocal, toWorld, worldPoints, clone, normalizeScene, bounds, outline, topAt, MATERIAL_COLORS } from './scene';
 import { type TerrainGrid, type SculptMode, SCULPT_MODES, createGrid, sculpt as sculptGrid, MAX_CELLS, gridPoint, paint as paintGrid, PAINT_IDS, PAINT_LAYERS, type PaintLayer } from './terrain';
 import { findPrefab, PREFABS } from './prefabs';
@@ -46,6 +46,7 @@ export type Command =
   | { cmd: 'paint'; id: string; layer: PaintLayer; at?: XY; points?: XY[]; radius?: number; amount?: number }
   | { cmd: 'scatter'; prefabs: string[]; count: number; on?: string; area?: [number, number, number, number]; seed?: number; spacing?: number; scaleMin?: number; scaleMax?: number; level?: string }
   | { cmd: 'place'; prefab?: string; shapes?: Shape[]; at?: XY; rotation?: number; scale?: number; group?: boolean | 'keep'; level?: string; onTop?: boolean; carve?: boolean }
+  | { cmd: 'along'; prefab: string; path?: string; points?: XY[]; spacing?: number; sides?: 'center' | 'both' | 'left' | 'right'; offset?: number; align?: boolean; level?: string }
   | { cmd: 'array'; ids: string[]; count: number; dx?: number; dy?: number; rotate?: number }
   | { cmd: 'mirror'; ids: string[]; axis: 'x' | 'y'; about?: number }
   | ({ cmd: 'terrain'; x: number; y: number; w: number; h: number; cell?: number; hills?: number; seed?: number; size?: number } & StyleProps)
@@ -345,6 +346,44 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
         const id = apply(scene, { cmd: 'place', prefab: names[Math.floor(rnd() * names.length)], at: [p.x, p.y], rotation: Math.round(rnd() * 360), scale: Math.round((smin + rnd() * (smax - smin)) * 100) / 100, level: lv, carve: false }, ctx);
         first ??= id;
       }
+      return first;
+    }
+    case 'along': {
+      // peças ao longo de um caminho (linha desenhada ou lista de pontos): cerca, postes, árvores na rua
+      if (!findPrefab(c.prefab)) throw new Error(`peça desconhecida: ${c.prefab}`);
+      let pts: Vec2[], closed = false, level = c.level ?? ctx.level, width = 0;
+      if (c.path) { const s = find(c.path); pts = outline(s, 16); closed = s.closed; level = c.level ?? s.level; width = s.thickness; }
+      else if (Array.isArray(c.points) && c.points.length >= 2) pts = c.points.map(P);
+      else throw new Error('along precisa de path (id de uma linha) ou points [[x,y], ...]');
+      if (closed) pts = [...pts, pts[0]];
+      const spacing = c.spacing ?? (c.prefab === 'fence' ? 4 : c.prefab === 'wallStone' ? 6 : 6);
+      if (!(spacing >= 0.3)) throw new Error('spacing deve ser ≥ 0,3 m');
+      const sides = c.sides ?? 'center', off = c.offset ?? (sides === 'center' ? 0 : width / 2 + 1);
+      const segs = pts.slice(1).map((b, i) => ({ a: pts[i], b, L: dist(pts[i], b) })).filter(s => s.L > 1e-6);
+      // trecho a trecho: cada reta (ou curva suave) recebe peças iguais, sem atravessar os cantos
+      const runs: typeof segs[] = [];
+      for (const sg of segs) {
+        const last = runs[runs.length - 1]?.at(-1);
+        const turn = last ? Math.abs(Math.atan2((last.b.x - last.a.x) * (sg.b.y - sg.a.y) - (last.b.y - last.a.y) * (sg.b.x - sg.a.x), (last.b.x - last.a.x) * (sg.b.x - sg.a.x) + (last.b.y - last.a.y) * (sg.b.y - sg.a.y))) : Infinity;
+        if (turn < (25 * Math.PI) / 180) runs[runs.length - 1].push(sg); else runs.push([sg]);
+      }
+      const runLen = runs.map(r => r.reduce((t, sg) => t + sg.L, 0)), per = runLen.map(L => Math.max(1, Math.round(L / spacing)));
+      if (per.reduce((t, n) => t + n, 0) * (sides === 'both' ? 2 : 1) > 400) throw new Error('peças demais (máx. 400): aumente spacing');
+      const sgn = sides === 'both' ? [1, -1] : sides === 'left' ? [1] : sides === 'right' ? [-1] : [0];
+      let first: string | null = null;
+      runs.forEach((run, r) => {
+        for (let k = 0; k < per[r]; k++) {
+          let d = (runLen[r] * (k + 0.5)) / per[r], i = 0;
+          while (i < run.length - 1 && d > run[i].L) { d -= run[i].L; i++; }
+          const { a, b, L } = run[i], t = v((b.x - a.x) / L, (b.y - a.y) / L), nrm = v(-t.y, t.x), at = lerp(a, b, Math.min(1, d / L));
+          const rot = c.align === false ? 0 : Math.round((Math.atan2(t.y, t.x) * 180) / Math.PI * 10) / 10;
+          for (const g of sgn) {
+            const p = add(at, mul(nrm, g * off));
+            const id = apply(scene, { cmd: 'place', prefab: c.prefab, at: [p.x, p.y], rotation: rot, level, carve: false }, ctx);
+            first ??= id;
+          }
+        }
+      });
       return first;
     }
     case 'array': {
