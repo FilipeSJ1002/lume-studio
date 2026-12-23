@@ -1,6 +1,7 @@
 /** Vista 3D: renderiza a cena, órbita de câmera, seleção por clique e exportação glTF. */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js';
 import type { Store } from '../core/store';
@@ -20,7 +21,14 @@ export class Viewport3D {
   readonly onFrame: (() => void)[] = [];
   /** Modo caminhar: a câmera é controlada por fora (sem órbita). */
   freeCamera = false;
+  private groundMesh: THREE.Mesh;
   private grid: THREE.GridHelper;
+  private hemi: THREE.HemisphereLight;
+  private sun: THREE.DirectionalLight;
+  private sky: Sky;
+  private lamps = new THREE.Group();
+  /** 0 = dia, 1 = noite (para brilhos e luzes das lâmpadas). */
+  night = 0;
   private dirty = true;
   private fitted = false;
 
@@ -34,15 +42,20 @@ export class Viewport3D {
 
     this.scene.background = new THREE.Color(0x0d0f10);
     this.scene.fog = new THREE.Fog(0x0d0f10, 60, 180);
-    this.scene.add(new THREE.HemisphereLight(0xdfe8e3, 0x1a1d1f, 1.4));
-    const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+    this.hemi = new THREE.HemisphereLight(0xdfe8e3, 0x1a1d1f, 1.4);
+    this.scene.add(this.hemi);
+    const sun = this.sun = new THREE.DirectionalLight(0xffffff, 2.2);
     sun.position.set(18, 30, 12); sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 120 });
-    sun.shadow.bias = -0.0005;
-    this.scene.add(sun);
+    sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.02;
+    this.scene.add(sun, sun.target);
+    this.sky = new Sky(); this.sky.scale.setScalar(4000); this.sky.visible = false;
+    this.sky.material.uniforms.turbidity.value = 5; this.sky.material.uniforms.rayleigh.value = 1.4;
+    this.sky.material.uniforms.mieCoefficient.value = 0.004; this.sky.material.uniforms.mieDirectionalG.value = 0.8;
+    this.scene.add(this.sky, this.lamps);
 
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0x141719, roughness: 1 }));
+    const ground = this.groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshStandardMaterial({ color: 0x141719, roughness: 1 }));
     ground.rotation.x = -Math.PI / 2; ground.position.y = -0.001; ground.receiveShadow = true; ground.name = '__ground';
     this.scene.add(ground);
     this.grid = new THREE.GridHelper(200, 200, 0x2a9d5f, 0x30373c);
@@ -67,6 +80,7 @@ export class Viewport3D {
   }
 
   private rebuild() {
+    this.applyEnv();
     for (const c of [...this.content.children]) {
       this.content.remove(c);
       // geometrias ficam no cache do mesh-builder; só os materiais são descartados
@@ -78,10 +92,11 @@ export class Viewport3D {
       try { built = buildGeometry(s); } catch { continue; }
       const geo = built.geo;
       const isSel = this.store.isSelected(s.id);
-      const mat = materialFor(s, isSel);
+      const mat = materialFor(s, isSel, this.night);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.y = baseY(this.store.scene, s); mesh.castShadow = mesh.receiveShadow = true;
-      mesh.userData = { id: s.id }; mesh.name = s.name || s.id;
+      mesh.userData = { id: s.id, water: s.material === 'water' }; mesh.name = s.name || s.id;
+      if (s.material === 'water') { mesh.castShadow = false; mesh.renderOrder = 2; }
       const edges = new THREE.LineSegments(built.edges, new THREE.LineBasicMaterial({ color: isSel ? ACCENT : 0x000000, transparent: !isSel, opacity: isSel ? 1 : 0.25 }));
       edges.name = '__edges'; mesh.add(edges);
       this.content.add(mesh);
@@ -90,6 +105,65 @@ export class Viewport3D {
     this.grid.visible = this.store.settings.grid;
     this.grid.position.y = this.store.level.elevation + 0.002; // a grade acompanha o andar ativo
     if (!this.fitted && this.store.scene.shapes.length) { this.fit(); this.fitted = true; }
+  }
+
+  /** Ondulação da água: desloca o relevo das superfícies de água com o tempo. */
+  private animateWater() {
+    const t = performance.now() / 1000;
+    for (const m of this.content.children as THREE.Mesh[]) {
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (mat?.userData?.water && mat.bumpMap) { mat.bumpMap.offset.set(t * 0.012, t * 0.007); if (mat.map) mat.map.offset.set(-t * 0.004, t * 0.003); }
+    }
+  }
+
+  /** Céu, sol, névoa e lâmpadas conforme a hora do dia. Sem céu: o fundo escuro de editor. */
+  private applyEnv() {
+    const env = this.store.scene.env, sun = this.sun, hemi = this.hemi;
+    // sol nasce a leste (+x) às 6h, sobe até ~70° ao meio-dia e se põe a oeste às 18h
+    const az = ((env.time - 6) / 12) * Math.PI, elev = Math.sin(az) * (70 * Math.PI) / 180;
+    const dir = new THREE.Vector3(Math.cos(az) * Math.cos(elev), Math.sin(elev), 0.35).normalize();
+    const day = THREE.MathUtils.smoothstep(Math.sin(elev), -0.08, 0.25), dusk = Math.max(0, 1 - Math.abs(Math.sin(elev)) / 0.3) * (elev > -0.15 ? 1 : 0);
+    this.night = env.sky ? 1 - day : 0;
+    // sombra cobre a cena toda
+    const b = bounds(this.store.scene.shapes), cx = b ? (b.minX + b.maxX) / 2 : 0, cz = b ? (b.minY + b.maxY) / 2 : 0;
+    const half = b ? Math.max(b.maxX - b.minX, b.maxY - b.minY) / 2 + 8 : 40;
+    sun.target.position.set(cx, 0, cz);
+    const sdir = env.sky ? (elev > 0.02 ? dir : new THREE.Vector3(-0.3, 0.8, 0.4).normalize()) : new THREE.Vector3(18, 30, 12).normalize();
+    sun.position.set(cx, 0, cz).addScaledVector(sdir, half * 2 + 20);
+    Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: half * 4 + 60 });
+    sun.shadow.camera.updateProjectionMatrix();
+    const fogFar = THREE.MathUtils.lerp(1500, 45, env.fog), fog = this.scene.fog as THREE.Fog;
+    this.sky.visible = env.sky;
+    if (!env.sky) {
+      this.scene.background = new THREE.Color(0x0d0f10); fog.color.set(0x0d0f10); fog.near = 60; fog.far = 180;
+      hemi.color.set(0xdfe8e3); hemi.groundColor.set(0x1a1d1f); hemi.intensity = 1.4;
+      sun.color.set(0xffffff); sun.intensity = 2.2; this.renderer.toneMappingExposure = 1; (this.grid.material as THREE.Material).opacity = 0.8;
+      (this.groundMesh.material as THREE.MeshStandardMaterial).color.set(0x141719);
+    } else {
+      this.sky.material.uniforms.sunPosition.value.copy(dir);
+      this.scene.background = null;
+      const horizon = new THREE.Color(0x0b1320).lerp(new THREE.Color(0xe7a56f), dusk * 0.8).lerp(new THREE.Color(0xbcd4e6), day * (1 - dusk * 0.6));
+      fog.color.copy(horizon); fog.far = fogFar; fog.near = fogFar * 0.12;
+      hemi.color.set(0x2a3b5c).lerp(new THREE.Color(0xd6e6ff), day); hemi.groundColor.set(0x0d0f14).lerp(new THREE.Color(0x4b4636), day);
+      hemi.intensity = 0.6 + day * 0.65;
+      sun.color.set(0xffb27a).lerp(new THREE.Color(0xfff3e2), Math.min(1, Math.max(0, Math.sin(elev) / 0.5)));
+      sun.intensity = elev > 0.02 ? 3.2 * day : 0.6; // à noite: luar
+      if (elev <= 0.02) sun.color.set(0x8fa6d6);
+      this.renderer.toneMappingExposure = 0.7 - day * 0.05;
+      (this.grid.material as THREE.Material).opacity = 0.25 * day + 0.08; // grade discreta no modo mundo
+      (this.groundMesh.material as THREE.MeshStandardMaterial).color.set(0x1b1f1c).lerp(new THREE.Color(0x3a4034), day);
+    }
+    // lâmpadas: formas que brilham viram luzes à noite (até 16, para não pesar)
+    this.lamps.clear();
+    if (this.night > 0.3) {
+      const glowing = this.store.scene.shapes.filter(s => s.glow > 0 && levelOf(this.store.scene, s).visible).slice(0, 16);
+      for (const s of glowing) {
+        const c = s.kind === 'circle' ? { x: s.x, y: s.y } : (() => { const o = bounds([s])!; return { x: (o.minX + o.maxX) / 2, y: (o.minY + o.maxY) / 2 }; })();
+        const l = new THREE.PointLight(s.color, 6 * s.glow * this.night, 14, 1.6);
+        l.position.set(c.x, baseY(this.store.scene, s) + s.height * 0.5, c.y);
+        this.lamps.add(l);
+      }
+    }
   }
 
   /** Folha da porta ou vidro/caixilho da janela dentro do vão. */
@@ -147,6 +221,7 @@ export class Viewport3D {
     if (this.dirty) { this.rebuild(); this.dirty = false; }
     if (!this.host.clientWidth) return;
     if (!this.freeCamera) this.controls.update();
+    this.animateWater();
     this.onFrame.forEach(f => f());
     this.renderer.render(this.scene, this.camera);
   };
@@ -169,7 +244,7 @@ export class Viewport3D {
     if (opts.collision) {
       const colMat = new THREE.MeshBasicMaterial({ color: 0xff00ff });
       for (const m of [...g.children] as THREE.Mesh[]) {
-        if (!m.isMesh || m.userData.opening) continue;
+        if (!m.isMesh || m.userData.opening || m.userData.water) continue;
         const c = new THREE.Mesh(m.geometry, colMat); c.name = `${m.userData.id}-colonly`; m.add(c);
       }
     }

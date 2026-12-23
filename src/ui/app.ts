@@ -18,7 +18,7 @@ import { parseProject } from '../core/project';
 import { connectInfo, connectSelected, deleteSelection, duplicateSelection } from '../editor/selection-ops';
 
 const PALETTE = ['#3ddc84', '#e6e8ea', '#8a939a', '#4b5258', '#4aa3ff', '#ffb547', '#ff5d6c', '#b57bff', '#c9a27e', '#7a5c3e'];
-const MAT_NAMES: Record<MaterialKind, string> = { flat: 'Liso', concrete: 'Concreto', brick: 'Tijolo', stone: 'Pedra', wood: 'Madeira', tiles: 'Cerâmica', metal: 'Metal', ground: 'Terreno' };
+const MAT_NAMES: Record<MaterialKind, string> = { flat: 'Liso', concrete: 'Concreto', brick: 'Tijolo', stone: 'Pedra', wood: 'Madeira', tiles: 'Cerâmica', metal: 'Metal', ground: 'Terreno', water: 'Água' };
 /** Cor sugerida ao escolher um material. */
 const SUGGESTED = MATERIAL_COLORS;
 const PROFILE_NAMES: Record<Profile, string> = { flat: 'Bloco', stairs: 'Escada', ramp: 'Rampa', roof: 'Telhado', cone: 'Cone', dome: 'Cúpula', sphere: 'Esfera' };
@@ -65,7 +65,7 @@ export function mountApp(root: HTMLElement, store: Store) {
   </nav>
   <main id="views" class="split">
     <div class="pane" id="pane2d"><canvas id="cv2d"></canvas><span class="tag">Planta</span></div>
-    <div class="pane" id="pane3d"><span class="tag" id="tag3d">3D</span><button id="bWalk" title="Andar pelo mapa em primeira pessoa (K)">${icons.walk}Caminhar</button></div>
+    <div class="pane" id="pane3d"><span class="tag" id="tag3d">3D</span><button id="bEnv" title="Céu, hora do dia e névoa">${icons.sun}Ambiente</button><button id="bWalk" title="Andar pelo mapa em primeira pessoa (K)">${icons.walk}Caminhar</button><div id="envPop"></div></div>
   </main>
   <aside><div id="levels"></div><div id="props"></div></aside>
   <footer><span id="stTool"></span><span id="stPos"></span><span id="stCount"></span><span class="spacer"></span>
@@ -119,6 +119,27 @@ export function mountApp(root: HTMLElement, store: Store) {
   };
   document.querySelectorAll<HTMLElement>('#viewSeg button').forEach(b => (b.onclick = () => setView(b.dataset.v as ViewMode)));
   $('bFit').onclick = () => { plan.fit(); view3d.fit(); };
+  // ----- ambiente (céu, hora, névoa) -----
+  const hhmm = (t: number) => `${String(Math.floor(t) % 24).padStart(2, '0')}:${String(Math.round((t % 1) * 60) % 60).padStart(2, '0')}`;
+  const renderEnv = () => {
+    const env = store.scene.env, el = $('envPop');
+    el.innerHTML = `<div class="row"><label>Hora do dia <span id="eTv">${hhmm(env.time)}</span></label><input type="range" id="eT" min="0" max="24" step="0.25" value="${env.time}">
+        <div class="ticks"><span>0h</span><span>6h</span><span>12h</span><span>18h</span><span>24h</span></div></div>
+      <div class="row btns">${[['Manhã', 8], ['Meio-dia', 12.5], ['Tarde', 16.5], ['Pôr do sol', 17.6], ['Noite', 22]].map(([n, t]) => `<button data-t="${t}">${n}</button>`).join('')}</div>
+      <div class="row"><label>Névoa <span id="eFv">${Math.round(env.fog * 100)}%</span></label><input type="range" id="eF" min="0" max="1" step="0.05" value="${env.fog}"></div>
+      <div class="row"><label class="chk"><input type="checkbox" id="eS" ${env.sky ? 'checked' : ''}> Céu realista <span style="color:var(--muted)">(desligado: fundo escuro de editor)</span></label></div>
+      <div class="help">À noite, formas com <b>Brilho</b> (postes, tochas) acendem e iluminam em volta.</div>`;
+    const slide = (id: string, key: 'time' | 'fog', label: (n: number) => string) => {
+      const inp = $<HTMLInputElement>(id);
+      inp.onpointerdown = () => store.beginGesture();
+      inp.oninput = () => { $(id + 'v').textContent = label(+inp.value); safe(() => store.exec({ cmd: 'setEnv', [key]: +inp.value })); };
+      inp.onchange = () => store.endGesture();
+    };
+    slide('eT', 'time', hhmm); slide('eF', 'fog', n => Math.round(n * 100) + '%');
+    el.querySelectorAll<HTMLElement>('[data-t]').forEach(b => (b.onclick = () => safe(() => { store.exec({ cmd: 'setEnv', time: +b.dataset.t!, sky: true }); renderEnv(); })));
+    $<HTMLInputElement>('eS').onchange = e => safe(() => store.exec({ cmd: 'setEnv', sky: (e.target as HTMLInputElement).checked }));
+  };
+  $('bEnv').onclick = () => { const open = !$('envPop').classList.contains('open'); if (open) renderEnv(); $('envPop').classList.toggle('open', open); $('bEnv').classList.toggle('on', open); };
   walk.onChange = on => { $('bWalk').classList.toggle('on', on); $('bWalk').innerHTML = `${icons.walk}${on ? 'Sair (Esc)' : 'Caminhar'}`; };
   $('bWalk').onclick = () => {
     if (walk.active) return walk.stop();
@@ -257,7 +278,7 @@ export function mountApp(root: HTMLElement, store: Store) {
     thickness: n => n.toFixed(2) + ' m', height: n => n.toFixed(2) + ' m', elevation: n => n.toFixed(2) + ' m',
     rotation: n => n + '°', scale: n => Math.round(n * 100) + '%',
     steps: n => String(n),
-    variation: n => Math.round(n * 100) + '%', wear: n => Math.round(n * 100) + '%',
+    variation: n => Math.round(n * 100) + '%', wear: n => Math.round(n * 100) + '%', glow: n => Math.round(n * 100) + '%',
   };
   const matButtons = (list: Shape[]) => {
     const cur = list.every(x => x.material === list[0].material) ? list[0].material : null;
@@ -363,6 +384,7 @@ export function mountApp(root: HTMLElement, store: Store) {
       <div class="row"><label>Material</label><div class="mats">${matButtons(list)}</div></div>
       ${list.some(x => x.material !== 'flat') ? slider('variation', 'Variação de pigmento', 0, 1, 0.05, s.variation, FMT.variation) : ''}
       ${slider('wear', 'Desgaste / sujeira', 0, 1, 0.05, s.wear, FMT.wear)}
+      ${slider('glow', 'Brilho (luz própria)', 0, 1, 0.05, s.glow, FMT.wear)}
       ${slider('height', 'Altura', 0.05, 12, 0.05, s.height, FMT.height)}
       ${slider('thickness', s.closed && s.mode === 'solid' && !multi ? 'Contorno' : 'Espessura', 0.05, 2, 0.05, s.thickness, FMT.thickness)}
       ${slider('elevation', 'Elevação', 0, 12, 0.05, s.elevation, FMT.elevation)}
@@ -425,7 +447,7 @@ export function mountApp(root: HTMLElement, store: Store) {
           const b0 = base.get(x.id) ?? (x[k] as number);
           let val = multi ? b0 + delta : +inp.value;
           if (k === 'scale' && multi) val = b0 * (+inp.value / (start || 1));
-          if (k === 'variation' || k === 'wear') val = Math.max(0, Math.min(1, val));
+          if (k === 'variation' || k === 'wear' || k === 'glow') val = Math.max(0, Math.min(1, val));
           else if (k !== 'rotation' && k !== 'elevation') val = Math.max(0.05, val);
           if (k === 'elevation') val = Math.max(0, val);
           return { cmd: 'update', id: x.id, [k]: Math.round(val * 1000) / 1000 } as Command;
@@ -525,7 +547,7 @@ export function mountApp(root: HTMLElement, store: Store) {
   store.subscribe(reason => {
     syncTop();
     const sliding = document.activeElement instanceof HTMLInputElement && document.activeElement.type === 'range';
-    if (!(sliding && reason === 'scene')) { renderProps(); renderLevels(); }
+    if (!(sliding && reason === 'scene')) { renderProps(); renderLevels(); if ($('envPop').classList.contains('open')) renderEnv(); }
   });
 
   // ----- teclado -----

@@ -23,13 +23,17 @@ npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 - **Vistas**: 2D, Dividido e 3D (teclas 1, 2 e 3).
 - **Portas e janelas**: ferramentas P e J; clique numa parede (2D ou 3D) e a parede ganha o vão, com folha de porta, vidro e moldura. Arraste para reposicionar.
 - **Escadas, rampas e telhados**: qualquer bloco vira escada, rampa ou telhado de duas águas no painel "Forma 3D"; "Até o andar de cima" ajusta a altura sozinho.
-- **Biblioteca de peças** (tecla B): árvores, pinheiros, arbustos, pedras, móveis, casinha, torre, poço, cerca, poste, rua e carro. Clique ou arraste para o 2D/3D; a peça assenta sozinha sobre o piso embaixo. Salve qualquer seleção como peça sua.
+- **Biblioteca de peças** (tecla B): árvores, pinheiros, arbustos, pedras, lago, rio, fogueira, tocha, piscina, móveis, casinha, torre, poço, cerca, poste, rua e carro. Clique ou arraste para o 2D/3D; a peça assenta sozinha sobre o piso embaixo. Salve qualquer seleção como peça sua.
 - **Organizar**: agrupar (Ctrl+G), copiar/recortar/colar (Ctrl+C/X/V), espelhar e repetir em série (cercas, colunas, muros).
 - **Formas redondas**: cone, cúpula e esfera para círculos; pirâmide para polígonos.
+- **Terreno com relevo** (tecla T): crie um terreno (já com morros, se quiser) e esculpa com o pincel no 2D ou no 3D: subir, descer (Shift), suavizar, aplanar e morros. `[` e `]` mudam o tamanho do pincel. No 2D o relevo aparece sombreado com curvas de nível.
+- **Água**: lagos, rios e piscinas com reflexo e ondulação. Ao colocar um lago ou rio sobre o terreno, ele cava o próprio leito com margem suave.
+- **Céu e hora do dia** (botão Ambiente no 3D): céu realista, sol que nasce e se põe, pôr do sol alaranjado, noite com luar e névoa. Formas com **Brilho** (postes, tochas, fogueira) acendem e iluminam em volta à noite.
+- **Modo caminhar** (tecla K): ande pelo mapa em primeira pessoa (WASD, mouse, Espaço pula, Shift corre), com gravidade, degraus e colisão, para sentir a escala real.
 - **Andares**: vários níveis com altura de piso, ocultar/travar, mover seleção entre andares (PageUp/PageDown).
-- **Materiais procedurais**: concreto, tijolo, pedra, madeira, cerâmica, metal e terreno, com variação de pigmento por peça e desgaste/sujeira. Texturas sem emenda, em escala real.
+- **Materiais procedurais**: concreto, tijolo, pedra, madeira, cerâmica, metal, terreno e água, com variação de pigmento por peça e desgaste/sujeira. Texturas sem emenda, em escala real.
 - **Projetos**: salvar/abrir (`.lume.json`), arrastar arquivo para a janela.
-- **Exportação**: glTF (.glb, com texturas), OBJ e projeto.
+- **Exportação**: glTF (.glb, com texturas), **glTF para jogo com colisões** (o Godot cria os corpos de colisão sozinho; água e portas ficam sem colisão), OBJ e projeto.
 - **Servidor MCP**: IAs modelam direto no Lume Studio ([docs/MCP.md](docs/MCP.md)).
 - **API para IA**: veja [docs/AI_API.md](docs/AI_API.md).
 
@@ -59,7 +63,8 @@ o que dá desfazer/refazer, validação e lotes atômicos de graça, e prepara o
 | Del | Apagar seleção (ou pontos) | Shift (arrastando ponto) | Trava em 45° |
 | Ctrl+clique | Somar/tirar da seleção | Ctrl+A | Selecionar tudo |
 | B | Biblioteca de peças | Ctrl+G / Ctrl+Shift+G | Agrupar / Desagrupar |
-| Ctrl+C / Ctrl+X / Ctrl+V | Copiar / Recortar / Colar | | |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copiar / Recortar / Colar | T | Esculpir terreno (Shift inverte) |
+| [ / ] | Pincel menor / maior | K | Modo caminhar (Esc sai) |
 | Arrastar no vazio | Caixa de seleção | Alt (arrastando ponto) | Sem ímã |
 | 3D: botão direito | Girar câmera | 3D: Shift+direito | Mover câmera |
 
@@ -67,5 +72,6 @@ o que dá desfazer/refazer, validação e lotes atômicos de graça, e prepara o
 1. ~~Desenho inteligente 2D~~ · ~~Edição de pontos~~ · ~~3D e exportação~~ · ~~Seleção múltipla e conexões~~ · ~~Edição no 3D~~
 2. ~~Andares~~ · ~~Materiais procedurais~~ · ~~Servidor MCP~~
 3. ~~Portas e janelas~~ · ~~Escadas, rampas e telhados~~
-4. ~~Biblioteca de peças~~ · ~~Grupos, copiar/colar, espelhar, repetir~~ · pintura de textura por face, terreno com relevo
-5. App desktop (Tauri), MCP remoto, contas e planos
+4. ~~Biblioteca de peças~~ · ~~Grupos, copiar/colar, espelhar, repetir~~ · ~~Terreno com relevo~~ · ~~Água~~ · ~~Céu e hora do dia~~ · ~~Modo caminhar~~ · ~~Exportação com colisões~~
+5. Pintura de caminhos no terreno, vegetação espalhada (pincel de árvores), pintura de textura por face
+6. App desktop (Tauri), MCP remoto, contas e planos

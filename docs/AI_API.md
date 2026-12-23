@@ -39,11 +39,14 @@ então o que um humano faz com o mouse uma IA consegue fazer por texto, e vice-v
 | `group` / `ungroup` | `ids` | Formas agrupadas são selecionadas e movidas juntas |
 | `array` | `ids, count, dx?, dy?, rotate?` | Repete em série (cerca, colunas) ou em círculo (`rotate`) |
 | `mirror` | `ids, axis ('x'\|'y'), about?` | Espelha o conjunto |
+| `terrain` | `x, y, w, h, cell?, hills?, seed?, size?` | Terreno com grade de alturas (`cell` m, padrão 1). `hills` gera morros dessa altura |
+| `sculpt` | `id, at?, radius?, amount, mode?, target?` | Esculpe: `raise`, `lower`, `smooth`, `flatten`, `noise`. Sem `at`, vale para o terreno inteiro |
+| `setEnv` | `time?, sky?, fog?` | Ambiente da vista 3D: hora 0–24, céu realista, névoa 0..1 |
 | `addLevel` / `updateLevel` / `removeLevel` | `name, elevation, visible, locked` | Andares |
 
 **Estilo** (em qualquer comando de criação, ou em `update`): `name`, `color` (`#rrggbb`), `thickness`,
 `height`, `elevation`, `rotation` (graus), `scale`, `mode` (`'solid'` = bloco, `'walls'` = só paredes do contorno),
-`level`, `material` (`flat, concrete, brick, stone, wood, tiles, metal, ground`), `variation` e `wear` (0..1),
+`level`, `material` (`flat, concrete, brick, stone, wood, tiles, metal, ground, water`), `variation`, `wear` e `glow` (brilho próprio; 0..1),
 `profile` (polígonos: `'flat'`, `'stairs'` escada, `'ramp'` rampa, `'roof'` telhado de duas águas, `'cone'` pirâmide;
 círculos: `'flat'`, `'cone'`, `'dome'` cúpula, `'sphere'` esfera), `steps` (degraus) e
 `dir` (0/90/180/270: para onde a escada sobe ou a cumeeira corre).
@@ -63,8 +66,21 @@ Padrões: porta 0,9 × 2,1 m; janela 1,2 × 1,1 m com peitoril de 1 m.
 ]
 ```
 
+## Exemplo: mundo ao ar livre
+```json
+[
+  { "cmd": "terrain", "x": -30, "y": -30, "w": 60, "h": 60, "hills": 3, "seed": 7 },
+  { "cmd": "sculpt", "id": "s1", "at": [0, 0], "radius": 10, "mode": "flatten", "target": 0, "amount": 1 },
+  { "cmd": "place", "prefab": "house", "at": [0, 0] },
+  { "cmd": "place", "prefab": "lake", "at": [-14, 10] },
+  { "cmd": "place", "prefab": "campfire", "at": [5, 6] },
+  { "cmd": "setEnv", "time": 18 }
+]
+```
+
 ## Peças prontas
-`tree, pine, bush, rock, table, chair, bed, bench, crate, barrel, house, tower, column, stairs, wallStone, well, fence, lamp, car, road`.
+`tree, pine, bush, rock, lake, river, campfire, torch, table, chair, bed, bench, crate, barrel, house, tower, column, stairs, wallStone, well, pool, fence, lamp, car, road`.
+`place` assenta as peças no relevo; lagos e rios cavam o terreno embaixo (desligue com `carve: false`).
 ```json
 [
   { "cmd": "place", "prefab": "house", "at": [0, 0] },
@@ -77,7 +93,8 @@ Padrões: porta 0,9 × 2,1 m; janela 1,2 × 1,1 m com peitoril de 1 m.
 ## Ler e exportar
 - `Lume.getScene()`: cena inteira em JSON, com coordenadas do mundo (já com rotação e escala aplicadas).
 - `Lume.loadScene(json)`: carrega uma cena nesse mesmo formato.
-- `Lume.exportGLB()` e `Lume.exportOBJ()`: modelos para Unity, Godot e Unreal.
+- `Lume.exportGLB()` e `Lume.exportOBJ()`: modelos para Unity, Godot e Unreal. `Lume.exportGLB({ collision: true })` acrescenta nós `-colonly` (colisão automática no Godot).
+- `Lume.walk.start()` / `Lume.walk.stop()` / `Lume.walk.position`: modo caminhar em primeira pessoa.
 - `Lume.snapshot3D()`: imagem PNG da vista 3D, para a IA conferir o resultado.
 
 ## MCP

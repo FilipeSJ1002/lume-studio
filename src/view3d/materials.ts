@@ -43,11 +43,23 @@ function asTexture(c: HTMLCanvasElement, tile: number, srgb: boolean) {
   return t;
 }
 
-export function materialFor(s: Shape, selected: boolean): THREE.MeshStandardMaterial {
-  const emissive = selected ? 0x3ddc84 : 0x000000, emissiveIntensity = selected ? (s.material === 'flat' ? 0.16 : 0.06) : 0;
+export function materialFor(s: Shape, selected: boolean, night = 0): THREE.MeshStandardMaterial {
+  // brilho próprio: mais forte à noite; a seleção (verde) tem prioridade
+  const glow = !selected && s.glow > 0;
+  const emissive = selected ? 0x3ddc84 : glow ? s.color : 0x000000;
+  const emissiveIntensity = selected ? (s.material === 'flat' ? 0.16 : 0.06) : glow ? s.glow * (0.5 + night * 2.5) : 0;
   if (s.material === 'flat' && s.wear < 0.01)
     return new THREE.MeshStandardMaterial({ color: s.color, roughness: 0.82, metalness: 0.02, emissive, emissiveIntensity });
   const e = textureFor(s);
+  if (s.material === 'water') {
+    // água: translúcida, quase espelhada; o relevo desliza (animado pela vista 3D)
+    const m = new THREE.MeshStandardMaterial({
+      map: asTexture(e.color, e.tex.tile, true), bumpMap: asTexture(e.bump, e.tex.tile, false), bumpScale: 0.8,
+      roughness: 0.06, metalness: 0.15, transparent: true, opacity: 0.8, emissive, emissiveIntensity, name: 'water', depthWrite: false,
+    });
+    m.userData.water = true;
+    return m;
+  }
   return new THREE.MeshStandardMaterial({
     map: asTexture(e.color, e.tex.tile, true), bumpMap: asTexture(e.bump, e.tex.tile, false), bumpScale: 1.2,
     roughness: e.tex.roughness, metalness: e.tex.metalness, emissive, emissiveIntensity, name: `${s.material}`,

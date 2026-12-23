@@ -8,9 +8,9 @@ export interface TexParams { kind: MaterialKind; color: string; variation: numbe
 export interface TexResult { size: number; rgba: Uint8ClampedArray; bump: Uint8ClampedArray; tile: number; roughness: number; metalness: number }
 
 /** Tamanho real (m) que uma repetição da textura cobre. */
-export const TILE_METERS: Record<MaterialKind, number> = { flat: 2, concrete: 2, brick: 1, stone: 2, wood: 1.2, tiles: 1, metal: 1, ground: 3 };
+export const TILE_METERS: Record<MaterialKind, number> = { flat: 2, concrete: 2, brick: 1, stone: 2, wood: 1.2, tiles: 1, metal: 1, ground: 3, water: 4 };
 const SURFACE: Record<MaterialKind, [number, number]> = { // [rugosidade, metal]
-  flat: [0.82, 0.02], concrete: [0.92, 0], brick: [0.88, 0], stone: [0.9, 0], wood: [0.62, 0], tiles: [0.32, 0], metal: [0.38, 0.75], ground: [1, 0],
+  flat: [0.82, 0.02], concrete: [0.92, 0], brick: [0.88, 0], stone: [0.9, 0], wood: [0.62, 0], tiles: [0.32, 0], metal: [0.38, 0.75], ground: [1, 0], water: [0.06, 0.1],
 };
 
 // ---------- ruído periódico ----------
@@ -95,6 +95,11 @@ export function generateTexture(p: TexParams): TexResult {
       case 'metal': {
         const brushed = fbm(u * 0.03, v, 64, 3, seed) - 0.5;
         tone = 1 + brushed * 0.35 + grain * 0.1; h = 0.5 + brushed * 0.3; break;
+      }
+      case 'water': { // ondulação suave em várias direções (relevo anima na vista 3D)
+        const w1 = Math.sin((u * 3 + fbm(u, v, 4, 3, seed) * 1.5) * Math.PI * 2), w2 = Math.sin((v * 5 + u * 2 + fbm(u, v, 8, 2, seed + 4)) * Math.PI * 2);
+        const deep = fbm(u, v, 2, 4, seed + 9) - 0.5;
+        tone = 1 + deep * 0.5 * V + (w1 + w2) * 0.04; h = 0.5 + w1 * 0.22 + w2 * 0.18 + grain * 0.2; break;
       }
       case 'ground': {
         const big = fbm(u, v, 3, 5, seed + 11) - 0.5, small = fbm(u, v, 24, 3, seed + 2) - 0.5;

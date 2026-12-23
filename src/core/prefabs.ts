@@ -21,6 +21,16 @@ const METAL: StyleProps = { material: 'metal', color: '#3a3f44', variation: 0.3 
 const legs = (w: number, d: number, h: number, t: number, st: StyleProps) =>
   [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => box(sx * (w / 2 - t / 2), sy * (d / 2 - t / 2), t, t, h, 0, { ...st, name: 'perna' }));
 
+
+/** Contorno orgânico (lago/margem), determinístico. */
+const blob = (rx: number, ry: number, n = 12, k = 1): [number, number][] =>
+  Array.from({ length: n }, (_, i) => {
+    const a = (i / n) * Math.PI * 2, j = 1 + 0.13 * Math.sin(i * 2.7 + 1) + 0.08 * Math.cos(i * 4.1);
+    return [Math.cos(a) * rx * j * k, Math.sin(a) * ry * j * k] as [number, number];
+  });
+const WATER: StyleProps = { material: 'water', color: '#2f6f8f', variation: 0.5 };
+const FIRE: StyleProps = { color: '#ff7a1f', variation: 0, glow: 1 };
+
 export const PREFABS: PrefabDef[] = [
   // ---- natureza ----
   { id: 'tree', name: 'Árvore', category: 'Natureza', commands: [
@@ -38,6 +48,25 @@ export const PREFABS: PrefabDef[] = [
   { id: 'rock', name: 'Pedras', category: 'Natureza', commands: [
     cyl(0, 0, 0.7, 0.8, -0.15, { ...STONE, profile: 'sphere', name: 'pedra' }),
     cyl(0.85, 0.35, 0.35, 0.4, -0.08, { ...STONE, color: '#7c776e', profile: 'sphere', name: 'pedra' }),
+  ] },
+  { id: 'lake', name: 'Lago', category: 'Natureza', commands: [
+    { cmd: 'add', shape: 'poly', closed: true, points: blob(5, 3.6, 14, 1.18), height: 0.06, material: 'ground', color: '#b9a57a', variation: 0.5, thickness: 0.02, name: 'margem' },
+    { cmd: 'add', shape: 'poly', closed: true, points: blob(5, 3.6, 14), height: 0.1, elevation: -0.02, ...WATER, thickness: 0.02, name: 'água' },
+  ] },
+  { id: 'river', name: 'Rio', category: 'Natureza', commands: [
+    { cmd: 'add', shape: 'poly', closed: false, points: [[-10, 0], [-6, 1.6], [-2, 1.2], [2, -1.2], [6, -1.4], [10, 0]], height: 0.08, thickness: 3, ...WATER, name: 'rio' },
+  ] },
+  { id: 'campfire', name: 'Fogueira', category: 'Natureza', commands: [
+    ...Array.from({ length: 8 }, (_, i) => cyl(Math.cos(i * Math.PI / 4) * 0.55, Math.sin(i * Math.PI / 4) * 0.55, 0.16, 0.22, 0, { ...STONE, profile: 'sphere', name: 'pedra' })),
+    box(0, 0, 0.9, 0.12, 0.12, 0.02, { ...DARK_WOOD, rotation: 35, name: 'lenha' }),
+    box(0, 0, 0.9, 0.12, 0.12, 0.08, { ...DARK_WOOD, rotation: -35, name: 'lenha' }),
+    cyl(0, 0, 0.32, 0.75, 0.1, { ...FIRE, profile: 'cone', name: 'fogo' }),
+    cyl(0, 0, 0.18, 0.5, 0.1, { ...FIRE, color: '#ffd24a', profile: 'cone', name: 'fogo' }),
+  ] },
+  { id: 'torch', name: 'Tocha', category: 'Natureza', commands: [
+    cyl(0, 0, 0.05, 1.6, 0, { ...DARK_WOOD, name: 'cabo' }),
+    cyl(0, 0, 0.09, 0.12, 1.5, { ...METAL, name: 'suporte' }),
+    cyl(0, 0, 0.11, 0.32, 1.6, { ...FIRE, profile: 'cone', name: 'chama' }),
   ] },
   // ---- móveis ----
   { id: 'table', name: 'Mesa', category: 'Móveis', commands: [
@@ -75,6 +104,11 @@ export const PREFABS: PrefabDef[] = [
       openings: [{ kind: 'door', at: [0, 2.5] }, { kind: 'window', at: [-3, 0] }, { kind: 'window', at: [3, 0] }, { kind: 'window', at: [-1.5, -2.5] }] },
     box(0, 0, 6.6, 5.6, 1.6, 2.8, { material: 'tiles', color: '#9b3a2a', profile: 'roof', name: 'telhado' }),
   ] },
+  { id: 'pool', name: 'Piscina', category: 'Construção', commands: [
+    box(0, 0, 10, 6, 0.1, 0, { material: 'tiles', color: '#e4e1da', name: 'deck' }),
+    { cmd: 'wall', points: [[-4, -2], [4, -2], [4, 2], [-4, 2]], closed: true, height: 0.45, elevation: 0.1, thickness: 0.3, material: 'tiles', color: '#f2f0ea', name: 'borda' },
+    box(0, 0, 7.7, 3.7, 0.32, 0.1, { ...WATER, color: '#3a9cc0', name: 'água' }),
+  ] },
   { id: 'tower', name: 'Torre', category: 'Construção', commands: [
     cyl(0, 0, 2, 8, 0, { ...STONE, mode: 'walls', thickness: 0.4, name: 'torre' }),
     cyl(0, 0, 2.5, 3, 8, { material: 'tiles', color: '#8a3b2b', profile: 'cone', name: 'telhado' }),
@@ -106,7 +140,7 @@ export const PREFABS: PrefabDef[] = [
   { id: 'lamp', name: 'Poste de luz', category: 'Rua', commands: [
     cyl(0, 0, 0.18, 0.3, 0, { ...METAL, name: 'base' }),
     cyl(0, 0, 0.06, 3.2, 0, { ...METAL, name: 'poste' }),
-    cyl(0, 0, 0.22, 0.44, 3.1, { color: '#fff3c4', variation: 0, profile: 'sphere', name: 'lâmpada' }),
+    cyl(0, 0, 0.22, 0.44, 3.1, { color: '#fff3c4', variation: 0, profile: 'sphere', glow: 1, name: 'lâmpada' }),
   ] },
   { id: 'car', name: 'Carro (bloco)', category: 'Rua', commands: [
     box(0, 0, 1.8, 4.2, 0.75, 0.3, { material: 'metal', color: '#b33a3a', variation: 0.15, name: 'carroceria' }),

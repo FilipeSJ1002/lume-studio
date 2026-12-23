@@ -104,5 +104,10 @@ footer .k{color:var(--accent)}
 .walkHud{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);background:rgba(13,15,16,.82);border:1px solid var(--line);border-radius:8px;padding:6px 12px;font-size:12px;color:var(--muted);pointer-events:none;white-space:nowrap}
 .walkHud b{color:var(--accent);font-weight:600}
 .walkCross{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:rgba(255,255,255,.75);box-shadow:0 0 0 1px rgba(0,0,0,.4);pointer-events:none}
-#bWalk{position:absolute;right:10px;top:8px;z-index:5;background:rgba(21,24,26,.9);border-color:var(--line)}
-#bWalk.on{color:var(--accent);border-color:var(--accent-d)}
+#bWalk,#bEnv{position:absolute;top:8px;z-index:5;background:rgba(21,24,26,.9);border-color:var(--line)}
+#bWalk{right:10px}#bEnv{right:128px}
+#bWalk.on,#bEnv.on{color:var(--accent);border-color:var(--accent-d)}
+#envPop{position:absolute;right:10px;top:48px;width:300px;z-index:6;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;display:none;box-shadow:0 12px 32px rgba(0,0,0,.55)}
+#envPop.open{display:block}
+#envPop .btns button{padding:4px 8px;font-size:12px}
+.ticks{display:flex;justify-content:space-between;font-size:10px;color:var(--muted);margin-top:2px}

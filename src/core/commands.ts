@@ -2,9 +2,9 @@
  * Sistema de comandos: a única forma de alterar a cena.
  * A interface, a API para IA e (futuramente) a colaboração usam os mesmos comandos.
  */
-import { type Vec2, v, add, pointInPoly } from './geometry';
+import { type Vec2, v, add, pointInPoly, segDist } from './geometry';
 import { type Scene, type Shape, type MaterialKind, type Profile, type Opening, type OpeningKind, MATERIALS, PROFILES, OPENING_DEFAULTS, isWall, findOpening, openingPlacement, createShape, toLocal, toWorld, worldPoints, clone, normalizeScene, bounds, outline, topAt, MATERIAL_COLORS } from './scene';
-import { type TerrainGrid, type SculptMode, SCULPT_MODES, createGrid, sculpt as sculptGrid, MAX_CELLS } from './terrain';
+import { type TerrainGrid, type SculptMode, SCULPT_MODES, createGrid, sculpt as sculptGrid, MAX_CELLS, gridPoint } from './terrain';
 import { findPrefab, PREFABS } from './prefabs';
 import { recognize, type RecognizeOptions } from './recognize';
 
@@ -14,7 +14,7 @@ const P = (a: XY): Vec2 => (Array.isArray(a) ? v(a[0], a[1]) : v(a.x, a.y));
 export interface StyleProps {
   name?: string; color?: string; thickness?: number; height?: number; elevation?: number; rotation?: number; scale?: number; mode?: 'solid' | 'walls';
   level?: string; material?: MaterialKind; variation?: number; wear?: number;
-  profile?: Profile; steps?: number; dir?: number;
+  profile?: Profile; steps?: number; dir?: number; glow?: number;
 }
 
 export type Command =
@@ -42,17 +42,18 @@ export type Command =
   | { cmd: 'removeLevel'; id: string }
   | { cmd: 'group'; ids: string[] }
   | { cmd: 'ungroup'; ids: string[] }
-  | { cmd: 'place'; prefab?: string; shapes?: Shape[]; at?: XY; rotation?: number; scale?: number; group?: boolean | 'keep'; level?: string; onTop?: boolean }
+  | { cmd: 'place'; prefab?: string; shapes?: Shape[]; at?: XY; rotation?: number; scale?: number; group?: boolean | 'keep'; level?: string; onTop?: boolean; carve?: boolean }
   | { cmd: 'array'; ids: string[]; count: number; dx?: number; dy?: number; rotate?: number }
   | { cmd: 'mirror'; ids: string[]; axis: 'x' | 'y'; about?: number }
   | ({ cmd: 'terrain'; x: number; y: number; w: number; h: number; cell?: number; hills?: number; seed?: number; size?: number } & StyleProps)
   | { cmd: 'sculpt'; id: string; at?: XY; radius?: number; amount: number; mode?: SculptMode; target?: number; seed?: number; size?: number }
+  | { cmd: 'setEnv'; time?: number; sky?: boolean; fog?: number }
   | { cmd: 'remove'; id: string }
   | { cmd: 'clear' };
 
 export interface OpeningInit { kind?: OpeningKind; at: XY; width?: number; height?: number; sill?: number }
 
-const STYLE_KEYS = ['name', 'color', 'thickness', 'height', 'elevation', 'rotation', 'scale', 'mode', 'level', 'material', 'variation', 'wear', 'profile', 'steps', 'dir'] as const;
+const STYLE_KEYS = ['name', 'color', 'thickness', 'height', 'elevation', 'rotation', 'scale', 'mode', 'level', 'material', 'variation', 'wear', 'profile', 'steps', 'dir', 'glow'] as const;
 function pickStyle(o: StyleProps): StyleProps {
   const r: Record<string, unknown> = {};
   for (const k of STYLE_KEYS) if (o[k] !== undefined) r[k] = o[k];
@@ -63,7 +64,7 @@ function validateStyle(s: StyleProps, scene?: Scene) {
   if (s.steps !== undefined && !(Number.isInteger(s.steps) && s.steps >= 2 && s.steps <= 100)) throw new Error('steps deve ser inteiro entre 2 e 100');
   if (s.dir !== undefined) s.dir = ((Math.round(s.dir / 90) * 90) % 360 + 360) % 360;
   if (s.material !== undefined && !(MATERIALS as readonly string[]).includes(s.material)) throw new Error(`material inválido: ${s.material} (use ${MATERIALS.join(', ')})`);
-  for (const k of ['variation', 'wear'] as const) if (s[k] !== undefined && !(s[k]! >= 0 && s[k]! <= 1)) throw new Error(`${k} deve estar entre 0 e 1`);
+  for (const k of ['variation', 'wear', 'glow'] as const) if (s[k] !== undefined && !(s[k]! >= 0 && s[k]! <= 1)) throw new Error(`${k} deve estar entre 0 e 1`);
   if (s.level !== undefined && scene && !scene.levels.some(l => l.id === s.level)) throw new Error('andar não encontrado: ' + s.level);
   if (s.color !== undefined && !/^#[0-9a-f]{6}$/i.test(s.color)) throw new Error('cor inválida (use #rrggbb): ' + s.color);
   if (s.mode !== undefined && s.mode !== 'solid' && s.mode !== 'walls') throw new Error("mode deve ser 'solid' ou 'walls'");
@@ -285,6 +286,8 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
           .map(s => topAt(s, at)));
         if (top > 0) made.forEach(s => (s.elevation += top));
       }
+      // água cava o terreno embaixo (leito de lago/rio), com margem suave
+      if (c.carve !== false) for (const w of made.filter(s => s.material === 'water')) carveUnder(scene, w);
       if (c.group !== false && c.group !== 'keep' && made.length > 1) { const g = newId('g'); made.forEach(s => (s.group = g)); }
       return made[0]?.id ?? null;
     }
@@ -352,6 +355,14 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       sculptGrid(s.terrain, { at: c.at ? toLocal(s, P(c.at)) : v(0, 0), radius: c.at ? (c.radius ?? 3) / s.scale : 0, amount: c.amount, mode, target: c.target, seed: c.seed, size: c.size }, -s.height + 0.02);
       return s.id;
     }
+    case 'setEnv': {
+      if (c.time !== undefined && !(c.time >= 0 && c.time <= 24)) throw new Error('time deve estar entre 0 e 24 (horas)');
+      if (c.fog !== undefined && !(c.fog >= 0 && c.fog <= 1)) throw new Error('fog deve estar entre 0 e 1');
+      if (c.time !== undefined) scene.env.time = c.time;
+      if (c.sky !== undefined) scene.env.sky = !!c.sky;
+      if (c.fog !== undefined) scene.env.fog = c.fog;
+      return null;
+    }
     case 'remove': find(c.id); scene.shapes = scene.shapes.filter(s => s.id !== c.id); return c.id;
     case 'clear': scene.shapes = []; return null;
     default: throw new Error('comando desconhecido: ' + (c as { cmd: string }).cmd);
@@ -396,6 +407,25 @@ function validateOpening(o: Opening) {
   if (!(o.height > 0.1 && o.height < 20)) throw new Error('altura da abertura deve estar entre 0,1 e 20 m');
   if (!(o.sill >= 0)) throw new Error('peitoril (sill) não pode ser negativo');
 }
+/** Rebaixa os terrenos do mesmo andar sob uma forma de água, até um pouco abaixo da superfície dela. */
+function carveUnder(scene: Scene, w: Shape) {
+  const out = outline(w, 12), half = w.closed ? 0 : w.thickness / 2, bank = 2;
+  const dist = (p: Vec2) => {
+    if (w.closed && pointInPoly(p, out)) return 0;
+    let d = Infinity;
+    for (let i = 0; i < out.length - (w.closed ? 0 : 1); i++) d = Math.min(d, segDist(p, out[i], out[(i + 1) % out.length]));
+    return Math.max(0, d - half);
+  };
+  for (const t of scene.shapes) {
+    if (!t.terrain || t.level !== w.level) continue;
+    const g = t.terrain, target = w.elevation - 0.12 - (t.elevation + t.height);
+    for (let j = 0; j <= g.ny; j++) for (let i = 0; i <= g.nx; i++) {
+      const d = dist(toWorld(t, gridPoint(g, i, j))); if (d > bank) continue;
+      const k = j * (g.nx + 1) + i, want = d <= 0 ? target : target + (g.h[k] - target) * (d / bank) ** 2;
+      g.h[k] = Math.max(-t.height + 0.02, Math.min(g.h[k], Math.round(want * 1000) / 1000));
+    }
+  }
+}
 function checkGrid(t: TerrainGrid): TerrainGrid {
   const ok = t && t.cell >= 0.1 && Number.isInteger(t.nx) && Number.isInteger(t.ny) && t.nx > 0 && t.ny > 0 && t.nx * t.ny <= MAX_CELLS
     && Array.isArray(t.h) && t.h.length === (t.nx + 1) * (t.ny + 1) && t.h.every(Number.isFinite);
@@ -410,7 +440,7 @@ function checkIndex(s: Shape, i: number) {
 // ---------- formato de troca (JSON estável, em coordenadas do mundo) ----------
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 export function exportShape(s: Shape) {
-  const base = { id: s.id, name: s.name, level: s.level, ...(s.group ? { group: s.group } : {}), profile: s.profile, steps: s.steps, dir: s.dir, mode: s.mode, material: s.material, variation: s.variation, wear: s.wear, color: s.color, thickness: s.thickness, height: s.height, elevation: s.elevation, rotation: s.rotation, scale: s.scale };
+  const base = { id: s.id, name: s.name, level: s.level, ...(s.group ? { group: s.group } : {}), ...(s.glow ? { glow: s.glow } : {}), profile: s.profile, steps: s.steps, dir: s.dir, mode: s.mode, material: s.material, variation: s.variation, wear: s.wear, color: s.color, thickness: s.thickness, height: s.height, elevation: s.elevation, rotation: s.rotation, scale: s.scale };
   if (s.kind === 'circle') return { ...base, shape: 'circle' as const, center: [r3(s.x), r3(s.y)], radius: s.radius };
   const curves = s.ctrl.map((c, i) => (c ? [i, [r3(toWorld(s, c).x), r3(toWorld(s, c).y)]] : null)).filter(Boolean);
   return {
@@ -421,4 +451,4 @@ export function exportShape(s: Shape) {
     ...(s.openings.length ? { openings: s.openings.map(o => ({ id: o.id, kind: o.kind, at: [r3(toWorld(s, o.at).x), r3(toWorld(s, o.at).y)], width: o.width, height: o.height, sill: o.sill })) } : {}),
   };
 }
-export const exportScene = (scene: Scene) => ({ format: 'lume-scene', version: 3, units: 'metros', levels: scene.levels, shapes: scene.shapes.map(exportShape) });
+export const exportScene = (scene: Scene) => ({ format: 'lume-scene', version: 4, units: 'metros', env: scene.env, levels: scene.levels, shapes: scene.shapes.map(exportShape) });

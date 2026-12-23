@@ -57,7 +57,7 @@ export class WalkMode {
   /** Objetos sólidos para colisão (sem bordas, alças, portas e vidros). */
   private solids() {
     const out: THREE.Object3D[] = [];
-    this.vp.content.traverse(o => { if ((o as THREE.Mesh).isMesh && !o.userData.opening) out.push(o); });
+    this.vp.content.traverse(o => { if ((o as THREE.Mesh).isMesh && !o.userData.opening && !o.userData.water) out.push(o); }); // água não segura
     return out;
   }
   /** Primeira superfície abaixo de fromY; com `lowest`, a mais baixa (o chão, mesmo dentro de uma casa com telhado). */

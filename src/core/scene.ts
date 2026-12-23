@@ -2,11 +2,11 @@ import { type Vec2, v, add, sub, mul, centroid, quad, dist } from './geometry';
 import { type TerrainGrid, sampleLocal } from './terrain';
 
 export type ShapeKind = 'poly' | 'circle';
-export const MATERIALS = ['flat', 'concrete', 'brick', 'stone', 'wood', 'tiles', 'metal', 'ground'] as const;
+export const MATERIALS = ['flat', 'concrete', 'brick', 'stone', 'wood', 'tiles', 'metal', 'ground', 'water'] as const;
 export type MaterialKind = typeof MATERIALS[number];
 /** Cor natural de cada material (usada quando nenhuma cor é indicada). */
 export const MATERIAL_COLORS: Record<MaterialKind, string> = {
-  flat: '#e6e8ea', concrete: '#9a9a96', brick: '#a5532f', stone: '#8b867c', wood: '#9b6b43', tiles: '#d9d6cf', metal: '#8e979e', ground: '#6f7d45',
+  flat: '#e6e8ea', concrete: '#9a9a96', brick: '#a5532f', stone: '#8b867c', wood: '#9b6b43', tiles: '#d9d6cf', metal: '#8e979e', ground: '#6f7d45', water: '#2f6f8f',
 };
 
 /** Andar / camada. Formas de um andar ficam apoiadas na elevação dele. */
@@ -54,6 +54,8 @@ export interface Shape {
   steps: number;
   /** Direção da subida/cumeeira em graus (0, 90, 180, 270), somada à rotação. */
   dir: number;
+  /** Brilho próprio 0..1 (lâmpadas, lava, telas). À noite, as que brilham iluminam em volta. */
+  glow: number;
   /** Grupo: formas com o mesmo id de grupo são selecionadas e movidas juntas ('' = sem grupo). */
   group: string;
   /** Terreno com relevo (grade de alturas); null para formas comuns. */
@@ -74,10 +76,13 @@ export const OPENING_DEFAULTS: Record<OpeningKind, { width: number; height: numb
   window: { width: 1.2, height: 1.1, sill: 1.0 },
 };
 
-export interface Scene { shapes: Shape[]; levels: Level[]; nextId: number }
+/** Ambiente da vista 3D: hora do dia (0–24), céu realista e névoa (0..1). */
+export interface Env { time: number; sky: boolean; fog: number }
+export const defaultEnv = (): Env => ({ time: 15, sky: true, fog: 0.25 });
+export interface Scene { shapes: Shape[]; levels: Level[]; nextId: number; env: Env }
 
 export const defaultLevel = (): Level => ({ id: 'L1', name: 'Térreo', elevation: 0, visible: true, locked: false });
-export const emptyScene = (): Scene => ({ shapes: [], levels: [defaultLevel()], nextId: 1 });
+export const emptyScene = (): Scene => ({ shapes: [], levels: [defaultLevel()], nextId: 1, env: defaultEnv() });
 
 /** Atualiza cenas antigas para o formato atual (andares, materiais). */
 export function normalizeScene(raw: Partial<Scene>): Scene {
@@ -90,10 +95,10 @@ export function normalizeScene(raw: Partial<Scene>): Scene {
     material: s.material ?? 'flat',
     variation: s.variation ?? 0.35,
     wear: s.wear ?? 0,
-    openings: s.openings ?? [], profile: s.profile ?? 'flat', steps: s.steps ?? 12, dir: s.dir ?? 0, group: s.group ?? '', terrain: s.terrain ?? null,
+    openings: s.openings ?? [], profile: s.profile ?? 'flat', steps: s.steps ?? 12, dir: s.dir ?? 0, group: s.group ?? '', terrain: s.terrain ?? null, glow: s.glow ?? 0,
     ctrl: s.ctrl ?? s.points.map(() => null),
   })) as Shape[];
-  return { shapes, levels, nextId: raw.nextId ?? shapes.length + 1 };
+  return { shapes, levels, nextId: raw.nextId ?? shapes.length + 1, env: { ...defaultEnv(), ...(raw.env ?? {}) } };
 }
 
 export const levelOf = (scene: Scene, s: Shape) => scene.levels.find(l => l.id === s.level) ?? scene.levels[0];
@@ -134,7 +139,7 @@ export interface ShapeInit {
   center?: Vec2; radius?: number;
   name?: string; color?: string; thickness?: number; height?: number; elevation?: number; rotation?: number; scale?: number; mode?: 'solid' | 'walls';
   level?: string; material?: MaterialKind; variation?: number; wear?: number;
-  profile?: Profile; steps?: number; dir?: number;
+  profile?: Profile; steps?: number; dir?: number; glow?: number;
 }
 
 export function createShape(scene: Scene, o: ShapeInit): Shape {
@@ -146,7 +151,7 @@ export function createShape(scene: Scene, o: ShapeInit): Shape {
     height: o.height ?? (o.closed || o.kind === 'circle' ? 0.2 : DEFAULT_STYLE.height),
     elevation: o.elevation ?? 0, mode: o.mode ?? 'solid',
     level: o.level ?? scene.levels[0].id, material: o.material ?? 'flat', variation: o.variation ?? 0.35, wear: o.wear ?? 0,
-    openings: [], profile: o.profile ?? 'flat', steps: o.steps ?? 12, dir: o.dir ?? 0, group: '', terrain: null,
+    openings: [], profile: o.profile ?? 'flat', steps: o.steps ?? 12, dir: o.dir ?? 0, group: '', terrain: null, glow: o.glow ?? 0,
   };
   if (o.kind === 'circle') {
     if (!o.center || !o.radius) throw new Error('círculo precisa de center e radius');

@@ -10,7 +10,7 @@ export function parseProject(json: unknown): Scene {
   if (Array.isArray(o.shapes) && o.shapes.every(s => typeof s === 'object' && s && 'shape' in s)) {
     // formato de troca: recria as formas com comandos (valida tudo)
     const st = new Store();
-    st.scene = { ...emptyScene(), levels: Array.isArray(o.levels) && o.levels.length ? (o.levels as Scene['levels']) : emptyScene().levels };
+    st.scene = { ...emptyScene(), ...(o.env && typeof o.env === 'object' ? { env: { ...emptyScene().env, ...(o.env as object) } } : {}), levels: Array.isArray(o.levels) && o.levels.length ? (o.levels as Scene['levels']) : emptyScene().levels };
     // pontos do formato de troca já estão no mundo (com rotação e escala aplicadas):
     // cria sem transformação e depois devolve rotação/escala, mantendo o desenho no lugar
     const src = o.shapes as Record<string, unknown>[];
