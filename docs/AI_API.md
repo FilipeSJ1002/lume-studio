@@ -41,6 +41,7 @@ então o que um humano faz com o mouse uma IA consegue fazer por texto, e vice-v
 | `mirror` | `ids, axis ('x'\|'y'), about?` | Espelha o conjunto |
 | `terrain` | `x, y, w, h, cell?, hills?, seed?, size?` | Terreno com grade de alturas (`cell` m, padrão 1). `hills` gera morros dessa altura |
 | `sculpt` | `id, at?, radius?, amount, mode?, target?` | Esculpe: `raise`, `lower`, `smooth`, `flatten`, `noise`. Sem `at`, vale para o terreno inteiro |
+| `roof` | `ids, overhang?, slope?, ...estilo` | Telhado de duas águas sobre o maior contorno fechado (paredes da casa); beiral padrão 0,4 m, inclinação 30° |
 | `paint` | `id, layer, at? \| points?, radius?, amount?` | Pinta o solo do terreno: `dirt` (terra/caminho), `sand`, `rock`, `grass`, `snow`; `erase` apaga. `points` pinta um caminho |
 | `scatter` | `prefabs, count, on? \| area?, spacing?, seed?` | Espalha peças ao acaso (floresta, pedras), desviando de casas, água e caminhos |
 | `setEnv` | `time?, sky?, fog?` | Ambiente da vista 3D: hora 0–24, céu realista, névoa 0..1 |
@@ -83,7 +84,7 @@ Padrões: porta 0,9 × 2,1 m; janela 1,2 × 1,1 m com peitoril de 1 m.
 ```
 
 ## Peças prontas
-`tree, pine, bush, rock, lake, river, campfire, torch, house2` (casa de 2 quartos com cômodos), `table, chair, bed, bench, crate, barrel, house, tower, column, stairs, wallStone, well, pool, fence, lamp, car, road`.
+`tree, pine, bush, rock, lake, river, campfire, torch, house2` (casa de 2 quartos com cômodos), `sofa, tv, wardrobe, kitchen, fridge, toilet, sink, shower, rug, plant, table, chair, bed, bench, crate, barrel, house, tower, column, stairs, wallStone, well, pool, fence, lamp, car, road`.
 `place` assenta as peças no relevo; lagos e rios cavam o terreno embaixo (desligue com `carve: false`).
 ```json
 [
@@ -98,6 +99,7 @@ Padrões: porta 0,9 × 2,1 m; janela 1,2 × 1,1 m com peitoril de 1 m.
 - `Lume.getScene()`: cena inteira em JSON, com coordenadas do mundo (já com rotação e escala aplicadas).
 - `Lume.loadScene(json)`: carrega uma cena nesse mesmo formato.
 - `Lume.exportGLB()` e `Lume.exportOBJ()`: modelos para Unity, Godot e Unreal. `Lume.exportGLB({ collision: true })` acrescenta nós `-colonly` (colisão automática no Godot).
+- `Lume.exportPlanPNG(título?)`: imagem PNG (Blob) da planta do andar ativo, com nomes, áreas e escala.
 - `Lume.walk.start()` / `Lume.walk.stop()` / `Lume.walk.position`: modo caminhar em primeira pessoa.
 - `Lume.snapshot3D()`: imagem PNG da vista 3D, para a IA conferir o resultado.
 

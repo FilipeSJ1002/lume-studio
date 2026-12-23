@@ -82,3 +82,33 @@ describe('planta de casa', () => {
     expect(() => st.exec({ cmd: 'update', id: st.scene.shapes[0].id, room: 'sim' as never })).toThrow();
   });
 });
+
+describe('móveis e telhado', () => {
+  it('roof cobre as paredes com beiral, no topo, e entra no grupo', () => {
+    const st = new Store();
+    const [w] = st.exec({ cmd: 'wall', points: [[0, 0], [10, 0], [10, 6], [0, 6]], closed: true, height: 3, thickness: 0.2 });
+    const [r] = st.exec({ cmd: 'roof', ids: [w!] });
+    const roof = st.find(r!)!;
+    expect(roof.profile).toBe('roof'); expect(roof.elevation).toBeCloseTo(3);
+    expect(roof.dir).toBe(0); // cumeeira ao longo do lado maior
+    const xs = roof.points.map(p => p.x + roof.x);
+    expect(Math.min(...xs)).toBeCloseTo(-0.5); expect(Math.max(...xs)).toBeCloseTo(10.5);
+    expect(roof.height).toBeCloseTo(3.5 * Math.tan(Math.PI / 6), 1);
+    expect(() => st.exec({ cmd: 'roof', ids: [w!], slope: 89 })).toThrow();
+  });
+  it('roof segue casa girada e casa 2 quartos', () => {
+    const st = new Store();
+    st.exec({ cmd: 'place', prefab: 'house2', at: [0, 0], rotation: 30 });
+    const walls = st.scene.shapes.filter(s => s.closed && s.mode === 'walls');
+    const [r] = st.exec({ cmd: 'roof', ids: st.scene.shapes.map(s => s.id) });
+    const roof = st.find(r!)!;
+    expect(roof.rotation).toBeCloseTo(30); expect(roof.group).toBe(walls[0].group);
+    expect(roof.elevation).toBeCloseTo(2.8);
+  });
+  it('todas as peças novas de casa podem ser colocadas', () => {
+    for (const id of ['sofa', 'tv', 'wardrobe', 'kitchen', 'fridge', 'toilet', 'sink', 'shower', 'rug', 'plant']) {
+      const st = new Store(); st.exec({ cmd: 'place', prefab: id, at: [1, 1] });
+      expect(st.scene.shapes.length).toBeGreaterThan(0);
+    }
+  });
+});

@@ -81,6 +81,7 @@ export function mountApp(root: HTMLElement, store: Store) {
     <button data-exp="glb">glTF binário <small>.glb</small></button>
     <button data-exp="glbcol" title="Cada forma leva uma colisão: o Godot cria os corpos sozinho ao importar">glTF para jogo, com colisões <small>.glb</small></button>
     <button data-exp="obj">OBJ <small>.obj</small></button>
+    <button data-exp="png" title="Planta do andar ativo com nomes, áreas e escala">Imagem da planta <small>.png</small></button>
     <button data-exp="json">Projeto Lume <small>.lume.json</small></button>
     <button data-exp="copy">Copiar JSON da cena</button>
   </div>
@@ -99,6 +100,8 @@ export function mountApp(root: HTMLElement, store: Store) {
   plan.onCursor = p => ($('stPos').textContent = `x ${p.x.toFixed(2)}  y ${p.y.toFixed(2)}`);
   (window as unknown as { Lume: unknown }).Lume = Object.assign(createApi(store, view3d), {
     /** Modo caminhar em primeira pessoa (para conferir a escala do mapa). */
+    /** PNG da planta do andar ativo (Blob). */
+    exportPlanPNG: (title?: string) => plan.exportPNG(title),
     walk: { start: () => walk.start(), stop: () => walk.stop(), get active() { return walk.active; }, get position() { return walk.position; } },
   });
 
@@ -247,6 +250,7 @@ export function mountApp(root: HTMLElement, store: Store) {
       const k = b.dataset.exp;
       if (k === 'glb') { download(await view3d.exportGLB(), 'lume-cena.glb', 'model/gltf-binary'); toast('GLB exportado'); }
       if (k === 'glbcol') { download(await view3d.exportGLB({ collision: true }), 'lume-mapa.glb', 'model/gltf-binary'); toast('GLB com colisões exportado'); }
+      if (k === 'png') { download(await plan.exportPNG(), 'lume-planta.png', 'image/png'); toast('Planta exportada'); }
       if (k === 'obj') { download(view3d.exportOBJ(), 'lume-cena.obj', 'text/plain'); toast('OBJ exportado'); }
       if (k === 'json') { download(JSON.stringify(store.toProject()), 'projeto.lume.json', 'application/json'); toast('Projeto salvo'); }
       if (k === 'copy') { await navigator.clipboard.writeText(JSON.stringify(store.toJSON(), null, 2)); toast('JSON copiado'); }
@@ -408,7 +412,8 @@ export function mountApp(root: HTMLElement, store: Store) {
         ${grouped ? `<button id="pUngroup" title="Ctrl+Shift+G">${icons.ungroup}Desagrupar</button>` : ''}
         <button id="pMirX" title="Espelhar esquerda ↔ direita">${icons.mirrorX}</button>
         <button id="pMirY" title="Espelhar frente ↔ trás">${icons.mirrorY}</button>
-        <button id="pSave" title="Guardar na biblioteca para reutilizar">${icons.save}Salvar como peça</button></div>
+        <button id="pSave" title="Guardar na biblioteca para reutilizar">${icons.save}Salvar como peça</button>
+        ${list.some(x => x.closed && x.mode === 'walls' && !x.terrain) && !list.some(x => x.profile === 'roof') ? `<button id="pRoof" title="Telhado de duas águas sobre as paredes, com beiral">${icons.roof}Telhado automático</button>` : ''}</div>
       <div class="row"><label>Repetir em série</label><div class="inl">
         <input type="number" id="rCount" min="2" max="100" value="${repeatState.count}" title="Quantidade total">
         <div class="seg" id="rDir"><button data-d="x" class="${repeatState.dir === 'x' ? 'on' : ''}" title="Para a direita">→</button><button data-d="y" class="${repeatState.dir === 'y' ? 'on' : ''}" title="Para baixo">↓</button></div>
@@ -482,6 +487,8 @@ export function mountApp(root: HTMLElement, store: Store) {
     const ids = list.map(x => x.id);
     document.getElementById('pGroup')?.addEventListener('click', () => groupSel());
     document.getElementById('pUngroup')?.addEventListener('click', () => ungroupSel());
+    const pRoof = document.getElementById('pRoof');
+    if (pRoof) pRoof.onclick = () => safe(() => { store.exec({ cmd: 'roof', ids }); toast('Telhado criado · ajuste altura e material no painel'); });
     $('pMirX').onclick = () => safe(() => store.exec({ cmd: 'mirror', ids, axis: 'x' }));
     $('pMirY').onclick = () => safe(() => store.exec({ cmd: 'mirror', ids, axis: 'y' }));
     $('pSave').onclick = () => {

@@ -2,7 +2,7 @@
  * Sistema de comandos: a única forma de alterar a cena.
  * A interface, a API para IA e (futuramente) a colaboração usam os mesmos comandos.
  */
-import { type Vec2, v, add, pointInPoly, segDist } from './geometry';
+import { type Vec2, v, add, pointInPoly, segDist, offsetClosed, signedArea } from './geometry';
 import { type Scene, type Shape, type MaterialKind, type Profile, type Opening, type OpeningKind, MATERIALS, PROFILES, OPENING_DEFAULTS, isWall, findOpening, openingPlacement, createShape, toLocal, toWorld, worldPoints, clone, normalizeScene, bounds, outline, topAt, MATERIAL_COLORS } from './scene';
 import { type TerrainGrid, type SculptMode, SCULPT_MODES, createGrid, sculpt as sculptGrid, MAX_CELLS, gridPoint, paint as paintGrid, PAINT_IDS, PAINT_LAYERS, type PaintLayer } from './terrain';
 import { findPrefab, PREFABS } from './prefabs';
@@ -42,6 +42,7 @@ export type Command =
   | { cmd: 'removeLevel'; id: string }
   | { cmd: 'group'; ids: string[] }
   | { cmd: 'ungroup'; ids: string[] }
+  | ({ cmd: 'roof'; ids: string[]; overhang?: number; slope?: number } & StyleProps)
   | { cmd: 'paint'; id: string; layer: PaintLayer; at?: XY; points?: XY[]; radius?: number; amount?: number }
   | { cmd: 'scatter'; prefabs: string[]; count: number; on?: string; area?: [number, number, number, number]; seed?: number; spacing?: number; scaleMin?: number; scaleMax?: number; level?: string }
   | { cmd: 'place'; prefab?: string; shapes?: Shape[]; at?: XY; rotation?: number; scale?: number; group?: boolean | 'keep'; level?: string; onTop?: boolean; carve?: boolean }
@@ -405,6 +406,28 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       if (!Number.isFinite(c.amount)) throw new Error('amount deve ser um número');
       sculptGrid(s.terrain, { at: c.at ? toLocal(s, P(c.at)) : v(0, 0), radius: c.at ? (c.radius ?? 3) / s.scale : 0, amount: c.amount, mode, target: c.target, seed: c.seed, size: c.size }, -s.height + 0.02);
       return s.id;
+    }
+    case 'roof': {
+      // telhado de duas águas sobre o maior contorno fechado selecionado (casa de paredes ou bloco)
+      const src = uniq(c.ids).map(find), base = src.filter(s => s.closed && !s.terrain)
+        .sort((a, b) => Math.abs(signedArea(outline(b, 12))) - Math.abs(signedArea(outline(a, 12))))[0];
+      if (!base) throw new Error('roof precisa de um contorno fechado (paredes da casa) entre os ids');
+      const over = c.overhang ?? 0.4, slope = c.slope ?? 30;
+      if (!(over >= 0 && over <= 3)) throw new Error('overhang deve estar entre 0 e 3 m');
+      if (!(slope >= 5 && slope <= 70)) throw new Error('slope deve estar entre 5 e 70 graus');
+      const pts = offsetClosed(outline(base, 12), (base.mode === 'walls' ? base.thickness / 2 : 0) + over);
+      const a = (base.rotation * Math.PI) / 180, u = v(Math.cos(a), Math.sin(a)), n = v(-u.y, u.x);
+      const ext = (d: Vec2) => { const k = pts.map(p => p.x * d.x + p.y * d.y); return Math.max(...k) - Math.min(...k); };
+      const along = ext(u) >= ext(n), across = along ? ext(n) : ext(u);
+      const top = Math.max(...src.filter(s => s.level === base.level).map(s => s.elevation + s.height));
+      const st: StyleProps = { material: 'tiles', color: '#9b3a2a', variation: 0.4, thickness: 0.05, name: 'telhado', ...pickStyle(c) };
+      const id = apply(scene, { cmd: 'add', shape: 'poly', closed: true, points: pts.map(p => [p.x, p.y] as XY), ...st,
+        profile: 'roof', dir: along ? 0 : 90, height: st.height ?? Math.round((across / 2) * Math.tan((slope * Math.PI) / 180) * 100) / 100,
+        elevation: st.elevation ?? top, level: base.level, mode: 'solid', rotation: 0, scale: 1 }, ctx)!;
+      const r = find(id);
+      if (base.rotation) { const w = r.points.map(p => toWorld(r, p)); r.rotation = base.rotation; r.points = w.map(p => toLocal(r, p)); }
+      if (base.group) r.group = base.group;
+      return id;
     }
     case 'paint': {
       const s = find(c.id);

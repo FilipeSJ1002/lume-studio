@@ -48,8 +48,10 @@ export class PlanEditor {
   setTool(t: Tool) { this.tool = t; this.wallPts = null; this.updateCursor(); this.redraw(); }
 
   // ---------- coordenadas ----------
-  private get W() { return this.canvas.clientWidth; }
-  private get H() { return this.canvas.clientHeight; }
+  private get W() { return this.printSize?.w ?? this.canvas.clientWidth; }
+  private get H() { return this.printSize?.h ?? this.canvas.clientHeight; }
+  /** Exportando imagem: tamanho fixo, sem seleção nem ferramentas por cima. */
+  private printSize: { w: number; h: number } | null = null;
   toScreen = (p: Vec2) => v((p.x - this.view.x) * this.view.z + this.W / 2, (p.y - this.view.y) * this.view.z + this.H / 2);
   toWorld = (sx: number, sy: number) => v((sx - this.W / 2) / this.view.z + this.view.x, (sy - this.H / 2) / this.view.z + this.view.y);
   private evWorld(e: MouseEvent) { const r = this.canvas.getBoundingClientRect(); return this.toWorld(e.clientX - r.left, e.clientY - r.top); }
@@ -311,6 +313,38 @@ export class PlanEditor {
   }
 
   // ---------- desenho ----------
+  /**
+   * Imagem PNG da planta do andar ativo, enquadrada, com escala gráfica e título.
+   * pxPerM define a resolução (padrão: lado maior com ~2400 px).
+   */
+  exportPNG(title = 'Planta'): Promise<Blob> {
+    const shapes = this.store.scene.shapes.filter(s => s.level === this.store.activeLevel);
+    const b = bounds(shapes.length ? shapes : this.store.scene.shapes) ?? { minX: -5, minY: -5, maxX: 5, maxY: 5 };
+    const m = 1.5, bw = b.maxX - b.minX + 2 * m, bh = b.maxY - b.minY + 2 * m;
+    const z = Math.max(20, Math.min(200, 2400 / Math.max(bw, bh))), w = Math.round(bw * z), h = Math.round(bh * z) + 70;
+    const off = document.createElement('canvas'); off.width = w; off.height = h;
+    const saved = { canvas: this.canvas, ctx: this.ctx, view: { ...this.view } };
+    try {
+      this.canvas = off; this.ctx = off.getContext('2d')!; this.printSize = { w, h: h - 70 };
+      this.view = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2, z };
+      this.draw();
+      // rodapé: título, escala gráfica e assinatura
+      const ctx = this.ctx, y0 = h - 70;
+      ctx.fillStyle = '#121517'; ctx.fillRect(0, y0, w, 70);
+      ctx.fillStyle = '#eef2f0'; ctx.font = '600 28px Inter, system-ui, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+      ctx.fillText(`${title} · ${this.store.level.name}`, 24, y0 + 35);
+      let unit = 1; for (const u of [1, 2, 5, 10, 20, 50]) if (u * z <= w * 0.25) unit = u;
+      const sx = w - 24 - unit * z * 2;
+      for (let i = 0; i < 2; i++) { ctx.fillStyle = i ? '#eef2f0' : '#3ddc84'; ctx.fillRect(sx + i * unit * z, y0 + 30, unit * z, 8); }
+      ctx.font = '18px Inter, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#c9d1cd';
+      [0, unit, unit * 2].forEach((u, i) => ctx.fillText(`${u} m`, sx + i * unit * z, y0 + 52));
+      ctx.textAlign = 'right'; ctx.fillStyle = '#6f7a75'; ctx.font = '16px Inter, system-ui, sans-serif'; ctx.fillText('Lume Studio', sx - 16, y0 + 35);
+    } finally {
+      this.canvas = saved.canvas; this.ctx = saved.ctx; this.view = saved.view; this.printSize = null; this.redraw();
+    }
+    return new Promise((res, rej) => off.toBlob(bl => (bl ? res(bl) : rej(new Error('falha ao gerar imagem'))), 'image/png'));
+  }
+
   redraw() { cancelAnimationFrame(this.raf); this.raf = requestAnimationFrame(() => this.draw()); }
 
   draw() {
@@ -324,8 +358,9 @@ export class PlanEditor {
     for (const s of ord) if (s.level !== act && levelOf(sc, s).visible) this.drawShape(s, false, false);
     ctx.globalAlpha = 1;
     if (this.store.level.visible)
-      for (const s of ord) if (s.level === act) this.drawShape(s, this.store.isSelected(s.id), s.id === this.hover);
+      for (const s of ord) if (s.level === act) this.drawShape(s, !this.printSize && this.store.isSelected(s.id), !this.printSize && s.id === this.hover);
     if (this.store.level.visible) for (const s of ord) if (s.level === act && s.room && s.closed) this.drawRoomLabel(s);
+    if (this.printSize) return;
     const d = this.drag;
     if (d?.type === 'rect') this.drawGhost([d.a, v(d.b.x, d.a.y), d.b, v(d.a.x, d.b.y)], true, `${Math.abs(d.b.x - d.a.x).toFixed(2)} × ${Math.abs(d.b.y - d.a.y).toFixed(2)} m`);
     if (d?.type === 'circle') {
@@ -539,9 +574,9 @@ export class PlanEditor {
     const c = this.toScreen(s.kind === 'circle' ? v(s.x, s.y) : centroid(pts)), { ctx } = this;
     ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.shadowColor = 'rgba(0,0,0,.8)'; ctx.shadowBlur = 4;
-    const name = s.name || 'Cômodo';
-    ctx.font = '600 13px Inter, system-ui, sans-serif'; ctx.fillStyle = '#eef2f0'; ctx.fillText(name, c.x, c.y - 8);
-    ctx.font = '12px Inter, system-ui, sans-serif'; ctx.fillStyle = '#7fe0a8'; ctx.fillText(`${area.toFixed(1).replace('.', ',')} m²`, c.x, c.y + 9);
+    const name = s.name || 'Cômodo', k = this.printSize ? Math.max(1, Math.min(3, this.view.z / 40)) : 1; // texto maior na imagem exportada
+    ctx.font = `600 ${13 * k}px Inter, system-ui, sans-serif`; ctx.fillStyle = '#eef2f0'; ctx.fillText(name, c.x, c.y - 8 * k);
+    ctx.font = `${12 * k}px Inter, system-ui, sans-serif`; ctx.fillStyle = '#7fe0a8'; ctx.fillText(`${area.toFixed(1).replace('.', ',')} m²`, c.x, c.y + 9 * k);
     ctx.restore();
   }
 

@@ -31,6 +31,9 @@ const blob = (rx: number, ry: number, n = 12, k = 1): [number, number][] =>
 const PLASTER: StyleProps = { material: 'flat', color: '#ebe5da', height: 2.8 };
 const FLOOR_WOOD: StyleProps = { material: 'wood', color: '#a8794e', variation: 0.5 };
 const FLOOR_TILE: StyleProps = { material: 'tiles', color: '#e2ddd3', variation: 0.2 };
+const FABRIC: StyleProps = { material: 'flat', color: '#5d6b78' };
+const WHITE: StyleProps = { material: 'flat', color: '#f1f0ec' };
+const CERAMIC: StyleProps = { material: 'tiles', color: '#f4f4f2', variation: 0 };
 const WATER: StyleProps = { material: 'water', color: '#2f6f8f', variation: 0.5 };
 const FIRE: StyleProps = { color: '#ff7a1f', variation: 0, glow: 1 };
 
@@ -86,6 +89,55 @@ export const PREFABS: PrefabDef[] = [
     box(0, 0.03, 1.32, 1.9, 0.2, 0.35, { color: '#e8e4da', variation: 0.2, name: 'colchão' }),
     box(0, -0.75, 1.0, 0.35, 0.1, 0.55, { color: '#f4f1ea', name: 'travesseiro' }),
     box(0, -1.0, 1.4, 0.06, 0.6, 0.35, { ...DARK_WOOD, name: 'cabeceira' }),
+  ] },
+  { id: 'sofa', name: 'Sofá', category: 'Casa', commands: [
+    box(0, 0, 2.1, 0.9, 0.42, 0.08, { ...FABRIC, name: 'assento' }),
+    box(0, -0.37, 2.1, 0.18, 0.45, 0.45, { ...FABRIC, name: 'encosto' }),
+    box(-0.98, 0.05, 0.16, 0.8, 0.22, 0.45, { ...FABRIC, name: 'braço' }),
+    box(0.98, 0.05, 0.16, 0.8, 0.22, 0.45, { ...FABRIC, name: 'braço' }),
+    box(0, 0, 2.0, 0.8, 0.08, 0, { ...DARK_WOOD, name: 'base' }),
+  ] },
+  { id: 'tv', name: 'Rack com TV', category: 'Casa', commands: [
+    box(0, 0, 1.8, 0.4, 0.5, 0, { ...DARK_WOOD, name: 'rack' }),
+    box(0, 0.05, 1.3, 0.05, 0.75, 0.62, { color: '#16191c', name: 'tv' }),
+    box(0, 0.08, 0.3, 0.15, 0.12, 0.5, { color: '#16191c', name: 'pé da tv' }),
+  ] },
+  { id: 'wardrobe', name: 'Guarda-roupa', category: 'Casa', commands: [
+    box(0, 0, 1.6, 0.6, 2.1, 0, { ...WOOD, color: '#c9a37a', name: 'guarda-roupa' }),
+    box(-0.4, 0.31, 0.02, 0.02, 0.3, 1.0, { ...METAL, name: 'puxador' }),
+    box(0.4, 0.31, 0.02, 0.02, 0.3, 1.0, { ...METAL, name: 'puxador' }),
+  ] },
+  { id: 'kitchen', name: 'Bancada de cozinha', category: 'Casa', commands: [
+    box(0, 0, 2.4, 0.6, 0.86, 0, { ...WHITE, name: 'armário' }),
+    box(0, 0, 2.44, 0.64, 0.04, 0.86, { material: 'stone', color: '#3d3b38', variation: 0.3, name: 'tampo' }),
+    box(0.55, 0, 0.6, 0.42, 0.02, 0.89, { ...METAL, color: '#b8bec2', name: 'cuba' }),
+    box(-0.6, 0, 0.6, 0.5, 0.02, 0.9, { color: '#1b1d1f', name: 'cooktop' }),
+    box(0, -0.15, 2.4, 0.35, 0.7, 1.5, { ...WHITE, name: 'armário alto' }),
+  ] },
+  { id: 'fridge', name: 'Geladeira', category: 'Casa', commands: [
+    box(0, 0, 0.7, 0.7, 1.8, 0, { ...METAL, color: '#d9dcdf', variation: 0.1, name: 'geladeira' }),
+    box(0.25, 0.36, 0.03, 0.03, 0.5, 1.0, { ...METAL, name: 'puxador' }),
+  ] },
+  { id: 'toilet', name: 'Vaso sanitário', category: 'Casa', commands: [
+    box(0, -0.22, 0.4, 0.18, 0.4, 0.4, { ...CERAMIC, name: 'caixa' }),
+    cyl(0, 0.08, 0.2, 0.4, 0, { ...CERAMIC, name: 'vaso' }),
+  ] },
+  { id: 'sink', name: 'Pia de banheiro', category: 'Casa', commands: [
+    box(0, 0, 0.6, 0.45, 0.8, 0, { ...WOOD, color: '#d8cdbf', name: 'gabinete' }),
+    box(0, 0, 0.62, 0.47, 0.06, 0.8, { ...CERAMIC, name: 'cuba' }),
+    box(0, -0.21, 0.5, 0.03, 0.6, 1.1, { ...METAL, color: '#cfd8dc', name: 'espelho' }),
+  ] },
+  { id: 'shower', name: 'Box com chuveiro', category: 'Casa', commands: [
+    box(0, 0, 0.9, 0.9, 0.05, 0, { ...CERAMIC, color: '#dfe6e8', name: 'piso do box' }),
+    { cmd: 'wall', points: [[-0.45, 0.45], [0.45, 0.45], [0.45, -0.45]], height: 1.9, elevation: 0.05, thickness: 0.02, material: 'flat', color: '#bcd9e2', name: 'vidro' },
+    cyl(0, -0.35, 0.1, 0.02, 2.0, { ...METAL, color: '#cfd8dc', name: 'chuveiro' }),
+  ] },
+  { id: 'rug', name: 'Tapete', category: 'Casa', commands: [
+    box(0, 0, 2.0, 1.4, 0.015, 0, { material: 'flat', color: '#a14d3a', name: 'tapete' }),
+  ] },
+  { id: 'plant', name: 'Vaso com planta', category: 'Casa', commands: [
+    cyl(0, 0, 0.2, 0.4, 0, { material: 'concrete', color: '#b4643c', name: 'vaso' }),
+    cyl(0, 0, 0.32, 0.6, 0.4, { ...LEAVES, profile: 'sphere', name: 'folhagem' }),
   ] },
   { id: 'bench', name: 'Banco', category: 'Móveis', commands: [
     box(0, 0, 1.6, 0.4, 0.06, 0.42, { ...WOOD, name: 'assento' }),
