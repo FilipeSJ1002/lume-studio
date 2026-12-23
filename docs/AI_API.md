@@ -99,6 +99,7 @@ Padrões: porta 0,9 × 2,1 m; janela 1,2 × 1,1 m com peitoril de 1 m.
 - `Lume.getScene()`: cena inteira em JSON, com coordenadas do mundo (já com rotação e escala aplicadas).
 - `Lume.loadScene(json)`: carrega uma cena nesse mesmo formato.
 - `Lume.exportGLB()` e `Lume.exportOBJ()`: modelos para Unity, Godot e Unreal. `Lume.exportGLB({ collision: true })` acrescenta nós `-colonly` (colisão automática no Godot).
+- `Lume.photo3D()`: foto PNG (Blob) da vista 3D em alta resolução.
 - `Lume.exportPlanPNG(título?)`: imagem PNG (Blob) da planta do andar ativo, com nomes, áreas e escala.
 - `Lume.walk.start()` / `Lume.walk.stop()` / `Lume.walk.position`: modo caminhar em primeira pessoa.
 - `Lume.snapshot3D()`: imagem PNG da vista 3D, para a IA conferir o resultado.

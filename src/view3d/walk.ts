@@ -89,6 +89,12 @@ export class WalkMode {
       sx = THREE.MathUtils.clamp(t.x + (dx / L) * reach, box.min.x + 1, box.max.x - 1);
       sz = THREE.MathUtils.clamp(t.z + (dz / L) * reach, box.min.z + 1, box.max.z - 1);
     }
+    // procura em espiral um ponto livre: sem nada (árvore, telhado, móvel) acima do chão
+    const free = (x: number, z: number) => this.groundAt(x, z, 200, solids) <= this.groundAt(x, z, 200, solids, true) + 0.05;
+    for (let k = 0, ang = 0, rad = 0; k < 240 && !free(sx, sz); k++, ang += 2.4, rad += 0.12) {
+      const nx = sx + Math.cos(ang) * rad, nz = sz + Math.sin(ang) * rad;
+      if (free(nx, nz)) { sx = nx; sz = nz; break; }
+    }
     this.feet.set(sx, 0, sz); this.feet.y = this.groundAt(sx, sz, 200, solids, true);
     const dir = new THREE.Vector3(t.x - sx, 0, t.z - sz); if (dir.lengthSq() < 1e-6) dir.subVectors(t, cam.position);
     this.yaw = Math.atan2(-dir.x, -dir.z); this.pitch = 0;

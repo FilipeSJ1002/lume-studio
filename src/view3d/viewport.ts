@@ -226,6 +226,24 @@ export class Viewport3D {
     this.renderer.render(this.scene, this.camera);
   };
 
+  /**
+   * Foto da vista 3D em alta resolução (o dobro da tela, no máx. 4096 px), sem grade nem linhas de aresta.
+   * A seleção é tirada antes pela interface.
+   */
+  photo(scale = 2): Promise<Blob> {
+    if (this.dirty) { this.rebuild(); this.dirty = false; }
+    const r = this.renderer, pr = r.getPixelRatio(), w = this.host.clientWidth || 1280, h = this.host.clientHeight || 720;
+    const k = Math.min(scale, 4096 / Math.max(w, h));
+    const hidden: THREE.Object3D[] = [];
+    this.scene.traverse(o => { if (o.visible && (o === this.grid || (o as THREE.LineSegments).isLineSegments || (o as THREE.Line).isLine)) { hidden.push(o); o.visible = false; } });
+    r.setPixelRatio(k); r.setSize(w, h, false);
+    r.render(this.scene, this.camera);
+    return new Promise<Blob>((res, rej) => r.domElement.toBlob(b => {
+      hidden.forEach(o => (o.visible = true)); r.setPixelRatio(pr); r.setSize(w, h, false);
+      b ? res(b) : rej(new Error('falha ao gerar a foto'));
+    }, 'image/png'));
+  }
+
   /** Grupo limpo (sem bordas/auxiliares) pronto para exportar. */
   private exportGroup() {
     const g = this.content.clone(true);

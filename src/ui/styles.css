@@ -117,3 +117,15 @@ footer .k{color:var(--accent)}
 .paints i{width:12px;height:12px;border-radius:3px;display:inline-block;border:1px solid rgba(255,255,255,.15)}
 .paints i.er{background:repeating-linear-gradient(45deg,#555 0 3px,#222 3px 6px)}
 .inl select{flex:1;min-width:0;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 6px;font:inherit}
+#openPop{width:300px;display:none;flex-direction:column;gap:2px;right:auto}
+#openPop.open{display:flex}
+#openPop button{justify-content:flex-start;text-align:left}
+#openPop button>span{display:flex;flex-direction:column}
+#openPop small{color:var(--muted)}
+#openPop small.d{font-size:11px;margin-top:1px}
+#openPop .sep{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin:8px 4px 2px}
+.tpls{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.tpls button{flex-direction:column;align-items:flex-start;text-align:left;padding:9px;gap:3px;height:auto;white-space:normal;min-width:0;border:1px solid var(--line);background:var(--panel2);border-radius:8px}
+.tpls button b{font-weight:600;font-size:12.5px}
+.tpls button small{color:var(--muted);font-size:11px;line-height:1.3}
+.tpls button:hover{border-color:var(--accent-d)}

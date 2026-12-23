@@ -313,9 +313,19 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       const smin = c.scaleMin ?? 0.8, smax = c.scaleMax ?? 1.25;
       if (!(smin > 0 && smax >= smin)) throw new Error('scaleMin/scaleMax inválidos');
       const obstacles = scene.shapes.filter(s => s.level === lv && s !== host && !s.terrain);
-      const blocked = (p: Vec2) => obstacles.some(s => {
+      const grounds = scene.shapes.filter(s => s.level === lv && s.terrain);
+      const groundTop = (p: Vec2) => Math.max(-Infinity, ...grounds.filter(t => pointInPoly(p, outline(t, 4))).map(t => topAt(t, p)));
+      // caminho pintado (terra, areia, pedra, neve) também é obstáculo: árvore não nasce na trilha
+      const onPath = (p: Vec2) => grounds.some(t => {
+        const g = t.terrain!; if (!g.pw) return false;
+        const q = toLocal(t, p), i = Math.round(q.x / g.cell + g.nx / 2), j = Math.round(q.y / g.cell + g.ny / 2);
+        if (i < 0 || j < 0 || i > g.nx || j > g.ny) return false;
+        const k = j * (g.nx + 1) + i; return g.pw[k] > 0.35 && g.pl![k] !== 4; // 4 = grama
+      });
+      const blocked = (p: Vec2) => onPath(p) || obstacles.some(s => {
         const o = outline(s, 12);
-        if (s.closed && pointInPoly(p, o)) return true;
+        // forma que fica por baixo do terreno (mar em volta de uma ilha) não bloqueia
+        if (s.closed && pointInPoly(p, o)) return groundTop(p) <= s.elevation + s.height;
         const pad = s.thickness / 2 + 0.6;
         for (let i = 0; i < o.length - (s.closed ? 0 : 1); i++) if (segDist(p, o[i], o[(i + 1) % o.length]) < pad) return true;
         return false;

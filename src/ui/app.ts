@@ -15,6 +15,7 @@ import { Editor3D } from '../view3d/editor3d';
 import { WalkMode } from '../view3d/walk';
 import { API_SPEC, createApi } from '../api/lume-api';
 import { parseProject } from '../core/project';
+import { TEMPLATES, findTemplate } from '../core/templates';
 import { connectInfo, connectSelected, deleteSelection, duplicateSelection } from '../editor/selection-ops';
 
 const PALETTE = ['#3ddc84', '#e6e8ea', '#8a939a', '#4b5258', '#4aa3ff', '#ffb547', '#ff5d6c', '#b57bff', '#c9a27e', '#7a5c3e'];
@@ -52,7 +53,9 @@ export function mountApp(root: HTMLElement, store: Store) {
     </div>
     <div class="spacer"></div>
     <button id="bLib" title="Biblioteca de peças (B)">${icons.library}Peças</button>
-    <button id="bOpen" title="Abrir projeto (.json)">${icons.open}Abrir</button>
+    <button id="bOpen" title="Abrir projeto ou começar de um modelo">${icons.open}Abrir</button>
+    <div id="openPop" class="pop" style="right:auto;left:var(--openX,auto)"><button data-o="file">${icons.open}Abrir arquivo… <small>.json</small></button><div class="sep">Modelos prontos</div>
+      ${TEMPLATES.map(t => `<button data-o="${t.id}"><span>${t.name}<small class="d">${t.desc}</small></span></button>`).join('')}</div>
     <input type="file" id="fOpen" accept=".json,application/json" hidden>
     <button id="bAI" title="Comandos para IA">${icons.ai}IA</button>
     <button id="bClear" title="Limpar tudo">${icons.trash}</button>
@@ -81,6 +84,7 @@ export function mountApp(root: HTMLElement, store: Store) {
     <button data-exp="glb">glTF binário <small>.glb</small></button>
     <button data-exp="glbcol" title="Cada forma leva uma colisão: o Godot cria os corpos sozinho ao importar">glTF para jogo, com colisões <small>.glb</small></button>
     <button data-exp="obj">OBJ <small>.obj</small></button>
+    <button data-exp="photo" title="Imagem da vista 3D atual, em alta resolução">Foto da vista 3D <small>.png</small></button>
     <button data-exp="png" title="Planta do andar ativo com nomes, áreas e escala">Imagem da planta <small>.png</small></button>
     <button data-exp="json">Projeto Lume <small>.lume.json</small></button>
     <button data-exp="copy">Copiar JSON da cena</button>
@@ -102,6 +106,8 @@ export function mountApp(root: HTMLElement, store: Store) {
     /** Modo caminhar em primeira pessoa (para conferir a escala do mapa). */
     /** PNG da planta do andar ativo (Blob). */
     exportPlanPNG: (title?: string) => plan.exportPNG(title),
+    /** PNG da vista 3D em alta resolução (Blob). */
+    photo3D: () => view3d.photo(),
     walk: { start: () => walk.start(), stop: () => walk.stop(), get active() { return walk.active; }, get position() { return walk.position; } },
   });
 
@@ -250,6 +256,7 @@ export function mountApp(root: HTMLElement, store: Store) {
       const k = b.dataset.exp;
       if (k === 'glb') { download(await view3d.exportGLB(), 'lume-cena.glb', 'model/gltf-binary'); toast('GLB exportado'); }
       if (k === 'glbcol') { download(await view3d.exportGLB({ collision: true }), 'lume-mapa.glb', 'model/gltf-binary'); toast('GLB com colisões exportado'); }
+      if (k === 'photo') { const sel = [...store.selection]; store.select([]); try { download(await view3d.photo(), 'lume-foto.png', 'image/png'); } finally { store.select(sel); } toast('Foto exportada'); }
       if (k === 'png') { download(await plan.exportPNG(), 'lume-planta.png', 'image/png'); toast('Planta exportada'); }
       if (k === 'obj') { download(view3d.exportOBJ(), 'lume-cena.obj', 'text/plain'); toast('OBJ exportado'); }
       if (k === 'json') { download(JSON.stringify(store.toProject()), 'projeto.lume.json', 'application/json'); toast('Projeto salvo'); }
@@ -257,7 +264,15 @@ export function mountApp(root: HTMLElement, store: Store) {
     } catch (e) { toast('Falhou: ' + (e as Error).message); }
   }));
 
-  $('bOpen').onclick = () => $<HTMLInputElement>('fOpen').click();
+  $('bOpen').onclick = e => {
+    e.stopPropagation(); const r = $('bOpen').getBoundingClientRect();
+    $('openPop').style.left = Math.min(innerWidth - 312, r.left) + 'px'; $('openPop').classList.toggle('open');
+  };
+  $('openPop').querySelectorAll<HTMLElement>('[data-o]').forEach(b => (b.onclick = () => {
+    $('openPop').classList.remove('open');
+    if (b.dataset.o === 'file') $<HTMLInputElement>('fOpen').click(); else useTemplate(b.dataset.o!);
+  }));
+  document.addEventListener('pointerdown', e => { if (!(e.target as HTMLElement).closest('#openPop,#bOpen')) $('openPop').classList.remove('open'); });
   $<HTMLInputElement>('fOpen').onchange = async e => {
     const f = (e.target as HTMLInputElement).files?.[0]; if (!f) return;
     try { store.loadScene(parseProject(JSON.parse(await f.text()))); plan.fit(); view3d.fit(); toast(`Projeto aberto: ${f.name}`); }
@@ -359,6 +374,16 @@ export function mountApp(root: HTMLElement, store: Store) {
     });
   };
 
+  /** Monta um modelo pronto (num passo de desfazer). Se já houver algo desenhado, pede confirmação. */
+  const useTemplate = (id: string) => safe(() => {
+    const t = findTemplate(id); if (!t) return;
+    if (store.scene.shapes.length && !confirm('Substituir o desenho atual pelo modelo? (Ctrl+Z desfaz)')) return;
+    store.beginGesture();
+    try { store.exec({ cmd: 'clear' }); t.build(c => store.exec(c)); } finally { store.endGesture(); }
+    store.select([]); plan.fit(); view3d.fit();
+    if ($('views').className === 'only2d') setView('split');
+    toast(`${t.name} pronto · K para caminhar, Ctrl+Z desfaz`);
+  });
   const renderProps = () => {
     if (plan.tool === 'sculpt') return renderSculpt();
     if (store.selectedOpening) return renderOpening();
@@ -368,7 +393,10 @@ export function mountApp(root: HTMLElement, store: Store) {
         <span class="badge">D</span> desenhe à mão livre: as retas se corrigem sozinhas.<br>
         <span class="badge">W</span> clique ponto a ponto para levantar paredes. Duplo clique ou Enter termina.<br>
         <span class="badge">V</span> selecione para editar. Arraste no vazio para fazer uma caixa de seleção, e use <span class="badge">Ctrl</span> + clique para somar itens.<br><br>
-        A vista 3D atualiza enquanto você desenha.</div>`;
+        A vista 3D atualiza enquanto você desenha.</div>
+        <h3 style="margin-top:16px">Ou comece com um modelo</h3>
+        <div class="tpls">${TEMPLATES.map(t => `<button data-tpl="${t.id}"><b>${t.name}</b><small>${t.desc}</small></button>`).join('')}</div>`;
+      el.querySelectorAll<HTMLElement>('[data-tpl]').forEach(b => (b.onclick = () => useTemplate(b.dataset.tpl!)));
       return;
     }
     const multi = list.length > 1, allClosed = list.every(x => x.closed);

@@ -13,6 +13,7 @@ npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 ```
 
 ## O que já faz
+- **Modelos para começar** (painel inicial ou menu Abrir): Casa mobiliada, Vila no campo, Ilha com lago e Floresta com trilha. Um clique monta o mundo inteiro, pronto para editar e caminhar.
 - **Lápis inteligente**: traço livre vira retas alinhadas (0°/45°/90°), fecha formas, reconhece círculos e gruda em cantos existentes.
 - **Paredes**: clique ponto a ponto; clique no primeiro ponto para fechar um cômodo.
 - **Seleção múltipla**: caixa de seleção (arrastar no vazio) e Ctrl+clique, no 2D e no 3D; edição em grupo no painel.
@@ -27,6 +28,7 @@ npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 - **Planta de casa**: marque qualquer piso ou cômodo como *Cômodo* e a planta mostra o nome e a área (m²). A peça *Casa 2 quartos* já vem com sala, cozinha, quartos, banheiro, portas e janelas, pronta para editar.
 - **Móveis de casa**: sofá, rack com TV, guarda-roupa, bancada de cozinha, geladeira, vaso sanitário, pia, box com chuveiro, tapete e vaso com planta.
 - **Telhado automático**: selecione as paredes da casa e um clique cria o telhado de duas águas com beiral, no sentido certo, mesmo com a casa girada.
+- **Foto da vista 3D** (Exportar → Foto da vista 3D): PNG em alta resolução, sem grade nem linhas de edição.
 - **Imagem da planta** (Exportar → Imagem da planta): PNG em alta resolução com nomes, áreas, portas, móveis e escala gráfica.
 - **Organizar**: agrupar (Ctrl+G), copiar/recortar/colar (Ctrl+C/X/V), espelhar e repetir em série (cercas, colunas, muros).
 - **Formas redondas**: cone, cúpula e esfera para círculos; pirâmide para polígonos.
