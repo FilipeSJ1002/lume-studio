@@ -14,7 +14,7 @@ const P = (a: XY): Vec2 => (Array.isArray(a) ? v(a[0], a[1]) : v(a.x, a.y));
 export interface StyleProps {
   name?: string; color?: string; thickness?: number; height?: number; elevation?: number; rotation?: number; scale?: number; mode?: 'solid' | 'walls';
   level?: string; material?: MaterialKind; variation?: number; wear?: number;
-  profile?: Profile; steps?: number; dir?: number; glow?: number;
+  profile?: Profile; steps?: number; dir?: number; glow?: number; room?: boolean;
 }
 
 export type Command =
@@ -55,7 +55,7 @@ export type Command =
 
 export interface OpeningInit { kind?: OpeningKind; at: XY; width?: number; height?: number; sill?: number }
 
-const STYLE_KEYS = ['name', 'color', 'thickness', 'height', 'elevation', 'rotation', 'scale', 'mode', 'level', 'material', 'variation', 'wear', 'profile', 'steps', 'dir', 'glow'] as const;
+const STYLE_KEYS = ['name', 'color', 'thickness', 'height', 'elevation', 'rotation', 'scale', 'mode', 'level', 'material', 'variation', 'wear', 'profile', 'steps', 'dir', 'glow', 'room'] as const;
 function pickStyle(o: StyleProps): StyleProps {
   const r: Record<string, unknown> = {};
   for (const k of STYLE_KEYS) if (o[k] !== undefined) r[k] = o[k];
@@ -69,6 +69,7 @@ function validateStyle(s: StyleProps, scene?: Scene) {
   for (const k of ['variation', 'wear', 'glow'] as const) if (s[k] !== undefined && !(s[k]! >= 0 && s[k]! <= 1)) throw new Error(`${k} deve estar entre 0 e 1`);
   if (s.level !== undefined && scene && !scene.levels.some(l => l.id === s.level)) throw new Error('andar não encontrado: ' + s.level);
   if (s.color !== undefined && !/^#[0-9a-f]{6}$/i.test(s.color)) throw new Error('cor inválida (use #rrggbb): ' + s.color);
+  if (s.room !== undefined && typeof s.room !== 'boolean') throw new Error('room deve ser true ou false');
   if (s.mode !== undefined && s.mode !== 'solid' && s.mode !== 'walls') throw new Error("mode deve ser 'solid' ou 'walls'");
   for (const k of ['thickness', 'height', 'scale'] as const)
     if (s[k] !== undefined && !(s[k]! > 0)) throw new Error(`${k} deve ser > 0`);
@@ -509,7 +510,7 @@ function checkIndex(s: Shape, i: number) {
 // ---------- formato de troca (JSON estável, em coordenadas do mundo) ----------
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 export function exportShape(s: Shape) {
-  const base = { id: s.id, name: s.name, level: s.level, ...(s.group ? { group: s.group } : {}), ...(s.glow ? { glow: s.glow } : {}), profile: s.profile, steps: s.steps, dir: s.dir, mode: s.mode, material: s.material, variation: s.variation, wear: s.wear, color: s.color, thickness: s.thickness, height: s.height, elevation: s.elevation, rotation: s.rotation, scale: s.scale };
+  const base = { id: s.id, name: s.name, level: s.level, ...(s.group ? { group: s.group } : {}), ...(s.glow ? { glow: s.glow } : {}), ...(s.room ? { room: true } : {}), profile: s.profile, steps: s.steps, dir: s.dir, mode: s.mode, material: s.material, variation: s.variation, wear: s.wear, color: s.color, thickness: s.thickness, height: s.height, elevation: s.elevation, rotation: s.rotation, scale: s.scale };
   if (s.kind === 'circle') return { ...base, shape: 'circle' as const, center: [r3(s.x), r3(s.y)], radius: s.radius };
   const curves = s.ctrl.map((c, i) => (c ? [i, [r3(toWorld(s, c).x), r3(toWorld(s, c).y)]] : null)).filter(Boolean);
   return {

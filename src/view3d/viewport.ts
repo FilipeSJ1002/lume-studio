@@ -48,7 +48,7 @@ export class Viewport3D {
     sun.position.set(18, 30, 12); sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 120 });
-    sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.02;
+    sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.045;
     this.scene.add(sun, sun.target);
     this.sky = new Sky(); this.sky.scale.setScalar(4000); this.sky.visible = false;
     this.sky.material.uniforms.turbidity.value = 5; this.sky.material.uniforms.rayleigh.value = 1.4;

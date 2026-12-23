@@ -218,14 +218,38 @@ function cutOpenings(g: THREE.BufferGeometry, s: Shape) {
 const cache = new Map<string, { geo: THREE.BufferGeometry; edges: THREE.BufferGeometry }>();
 const geoKey = (s: Shape) => JSON.stringify([s.kind, s.closed, s.points, s.ctrl, s.radius, s.x, s.y, s.rotation, s.scale, s.thickness, s.height, s.mode, s.openings, s.profile, s.steps, s.dir, s.terrain]);
 
+/**
+ * O corte booleano às vezes devolve triângulos com a ordem dos vértices invertida em relação à normal.
+ * Isso escurece triângulos soltos e desenha diagonais nas arestas: aqui a ordem passa a concordar com a normal.
+ */
+function fixWinding(geo: THREE.BufferGeometry) {
+  const g = geo.index ? geo.toNonIndexed() : geo, p = g.getAttribute('position') as THREE.BufferAttribute, n = g.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  if (!n) { g.computeVertexNormals(); return g; }
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), m = new THREE.Vector3(), t = new THREE.Vector3();
+  const swap = (attr: THREE.BufferAttribute, i: number) => {
+    for (let k = 0; k < attr.itemSize; k++) { const x = attr.getComponent(i + 1, k); attr.setComponent(i + 1, k, attr.getComponent(i + 2, k)); attr.setComponent(i + 2, k, x); }
+  };
+  for (let i = 0; i < p.count; i += 3) {
+    a.fromBufferAttribute(p, i); b.fromBufferAttribute(p, i + 1); c.fromBufferAttribute(p, i + 2);
+    t.subVectors(b, a).cross(m.subVectors(c, a));
+    m.fromBufferAttribute(n, i).add(c.fromBufferAttribute(n, i + 1)).add(b.fromBufferAttribute(n, i + 2));
+    if (t.dot(m) < 0) for (const name of Object.keys(g.attributes)) swap(g.getAttribute(name) as THREE.BufferAttribute, i);
+  }
+  p.needsUpdate = true;
+  g.computeVertexNormals(); // não indexada: normal plana por triângulo, coerente com a ordem corrigida
+  return g;
+}
+
 export function buildGeometry(s: Shape) {
   const key = geoKey(s);
   let e = cache.get(key);
   if (e) { cache.delete(key); cache.set(key, e); return e; }
-  let geo = baseGeometry(s);
-  if (isWall(s) && s.openings.length) { try { geo = cutOpenings(geo, s); } catch { /* mantém a parede inteira se o corte falhar */ } }
+  const whole = baseGeometry(s);
+  let geo = whole;
+  if (isWall(s) && s.openings.length) { try { geo = fixWinding(cutOpenings(whole, s)); } catch { /* mantém a parede inteira se o corte falhar */ } }
   // terreno: sem linhas de aresta (o relevo viraria um emaranhado de linhas)
-  e = { geo, edges: s.terrain ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(geo, 25) };
+  // arestas da parede inteira: o corte deixa costuras em "T" que viram linhas soltas; os vãos já têm moldura
+  e = { geo, edges: s.terrain ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(whole, 25) };
   cache.set(key, e);
   if (cache.size > 400) { const [k, old] = cache.entries().next().value!; cache.delete(k); old.geo.dispose(); old.edges.dispose(); }
   return e;

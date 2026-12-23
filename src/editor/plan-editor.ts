@@ -1,5 +1,5 @@
 /** Editor 2D (vista de planta): desenhar, selecionar e editar pontos. Só lê o Store e envia comandos. */
-import { type Vec2, v, add, sub, mul, dist, segDist, pointInPoly, quad, snapTo, lerp, centroid } from '../core/geometry';
+import { type Vec2, v, add, sub, mul, dist, segDist, pointInPoly, quad, snapTo, lerp, centroid, signedArea } from '../core/geometry';
 import type { Store, PointRef } from '../core/store';
 import { textureFor } from '../view3d/materials';
 import { PointsDrag, ShapesDrag, marqueeSelect, nearestVertex } from './selection-ops';
@@ -325,6 +325,7 @@ export class PlanEditor {
     ctx.globalAlpha = 1;
     if (this.store.level.visible)
       for (const s of ord) if (s.level === act) this.drawShape(s, this.store.isSelected(s.id), s.id === this.hover);
+    if (this.store.level.visible) for (const s of ord) if (s.level === act && s.room && s.closed) this.drawRoomLabel(s);
     const d = this.drag;
     if (d?.type === 'rect') this.drawGhost([d.a, v(d.b.x, d.a.y), d.b, v(d.a.x, d.b.y)], true, `${Math.abs(d.b.x - d.a.x).toFixed(2)} × ${Math.abs(d.b.y - d.a.y).toFixed(2)} m`);
     if (d?.type === 'circle') {
@@ -527,6 +528,21 @@ export class PlanEditor {
       if (!ctrlWorld(s, i)) t += ` · ${Math.round((-Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI)}°`;
       this.label(segmentMid(s, i), t);
     }
+  }
+
+  /** Cômodo: nome e área no centro (área útil, descontando meia parede quando é contorno de paredes). */
+  private drawRoomLabel(s: Shape) {
+    const pts = outline(s, 16), A = Math.abs(signedArea(pts));
+    let per = 0; for (let i = 0; i < pts.length; i++) per += dist(pts[i], pts[(i + 1) % pts.length]);
+    const area = Math.max(0, s.mode === 'walls' ? A - (per * s.thickness) / 2 : A);
+    if (Math.sqrt(A) * this.view.z < 46) return; // pequeno demais na tela
+    const c = this.toScreen(s.kind === 'circle' ? v(s.x, s.y) : centroid(pts)), { ctx } = this;
+    ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0,0,0,.8)'; ctx.shadowBlur = 4;
+    const name = s.name || 'Cômodo';
+    ctx.font = '600 13px Inter, system-ui, sans-serif'; ctx.fillStyle = '#eef2f0'; ctx.fillText(name, c.x, c.y - 8);
+    ctx.font = '12px Inter, system-ui, sans-serif'; ctx.fillStyle = '#7fe0a8'; ctx.fillText(`${area.toFixed(1).replace('.', ',')} m²`, c.x, c.y + 9);
+    ctx.restore();
   }
 
   private label(p: Vec2, t: string) {

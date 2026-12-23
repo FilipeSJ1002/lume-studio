@@ -70,3 +70,15 @@ describe('espalhar e pintar', () => {
     expect(() => st.exec({ cmd: 'paint', id: tid!, layer: 'lava' as never })).toThrow();
   });
 });
+
+describe('planta de casa', () => {
+  it('casa de 2 quartos traz cômodos com nome e o flag room viaja no arquivo', () => {
+    const st = new Store();
+    st.exec({ cmd: 'place', prefab: 'house2', at: [0, 0] });
+    const rooms = st.scene.shapes.filter(s => s.room).map(s => s.name).sort();
+    expect(rooms).toEqual(['Banheiro', 'Cozinha', 'Quarto 1', 'Quarto 2', 'Sala']);
+    const back = parseProject(JSON.parse(JSON.stringify(exportScene(st.scene))));
+    expect(back.shapes.filter(s => s.room).length).toBe(5);
+    expect(() => st.exec({ cmd: 'update', id: st.scene.shapes[0].id, room: 'sim' as never })).toThrow();
+  });
+});

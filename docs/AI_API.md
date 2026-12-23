@@ -48,7 +48,7 @@ então o que um humano faz com o mouse uma IA consegue fazer por texto, e vice-v
 
 **Estilo** (em qualquer comando de criação, ou em `update`): `name`, `color` (`#rrggbb`), `thickness`,
 `height`, `elevation`, `rotation` (graus), `scale`, `mode` (`'solid'` = bloco, `'walls'` = só paredes do contorno),
-`level`, `material` (`flat, concrete, brick, stone, wood, tiles, metal, ground, water`), `variation`, `wear` e `glow` (brilho próprio; 0..1),
+`level`, `material` (`flat, concrete, brick, stone, wood, tiles, metal, ground, water`), `variation`, `wear` e `glow` (brilho próprio; 0..1), `room` (true: a planta mostra nome e área),
 `profile` (polígonos: `'flat'`, `'stairs'` escada, `'ramp'` rampa, `'roof'` telhado de duas águas, `'cone'` pirâmide;
 círculos: `'flat'`, `'cone'`, `'dome'` cúpula, `'sphere'` esfera), `steps` (degraus) e
 `dir` (0/90/180/270: para onde a escada sobe ou a cumeeira corre).
@@ -83,7 +83,7 @@ Padrões: porta 0,9 × 2,1 m; janela 1,2 × 1,1 m com peitoril de 1 m.
 ```
 
 ## Peças prontas
-`tree, pine, bush, rock, lake, river, campfire, torch, table, chair, bed, bench, crate, barrel, house, tower, column, stairs, wallStone, well, pool, fence, lamp, car, road`.
+`tree, pine, bush, rock, lake, river, campfire, torch, house2` (casa de 2 quartos com cômodos), `table, chair, bed, bench, crate, barrel, house, tower, column, stairs, wallStone, well, pool, fence, lamp, car, road`.
 `place` assenta as peças no relevo; lagos e rios cavam o terreno embaixo (desligue com `carve: false`).
 ```json
 [

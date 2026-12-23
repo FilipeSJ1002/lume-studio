@@ -58,6 +58,7 @@ export const API_SPEC = {
   prefabs: Object.fromEntries(PREFABS.map(p => [p.id, `${p.name} (${p.category})`])),
   notes: [
     'Coordenadas de getScene são finais (já com rotação e escala). Em add, rotation/scale giram/escalam os pontos dados em volta do centro deles.',
+    'Cômodos: room: true em pisos/contornos mostra nome e área na planta. A peça house2 é uma casa de 2 quartos pronta.',
     'Terrenos: place assenta as peças no relevo. getScene inclui a grade (terrain: cell, nx, ny, h).',
     'run() devolve um id por comando; Lume.created() lista todas as formas criadas pelo último run (no MCP: "Formas criadas").',
   ],

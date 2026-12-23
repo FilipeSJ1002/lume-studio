@@ -49,7 +49,7 @@ export function materialFor(s: Shape, selected: boolean, night = 0): THREE.MeshS
   const emissive = selected ? 0x3ddc84 : glow ? s.color : 0x000000;
   const emissiveIntensity = selected ? (s.material === 'flat' ? 0.16 : 0.06) : glow ? s.glow * (0.5 + night * 2.5) : 0;
   if (s.material === 'flat' && s.wear < 0.01)
-    return new THREE.MeshStandardMaterial({ color: s.color, roughness: 0.82, metalness: 0.02, emissive, emissiveIntensity, side: THREE.DoubleSide, shadowSide: THREE.FrontSide });
+    return new THREE.MeshStandardMaterial({ color: s.color, roughness: 0.82, metalness: 0.02, emissive, emissiveIntensity, side: THREE.DoubleSide, shadowSide: THREE.BackSide });
   const e = textureFor(s);
   if (s.terrain) {
     // terreno: textura neutra (só o grão do material) e cor por vértice, para a pintura de caminhos
@@ -72,6 +72,6 @@ export function materialFor(s: Shape, selected: boolean, night = 0): THREE.MeshS
     map: asTexture(e.color, e.tex.tile, true), bumpMap: asTexture(e.bump, e.tex.tile, false), bumpScale: 1.2,
     roughness: e.tex.roughness, metalness: e.tex.metalness, emissive, emissiveIntensity, name: `${s.material}`,
     // paredes com vãos (corte booleano) podem perder a face de dentro: desenha os dois lados para quem caminha por dentro
-    side: THREE.DoubleSide, shadowSide: THREE.FrontSide,
+    side: THREE.DoubleSide, shadowSide: THREE.BackSide,
   });
 }

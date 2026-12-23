@@ -28,6 +28,9 @@ const blob = (rx: number, ry: number, n = 12, k = 1): [number, number][] =>
     const a = (i / n) * Math.PI * 2, j = 1 + 0.13 * Math.sin(i * 2.7 + 1) + 0.08 * Math.cos(i * 4.1);
     return [Math.cos(a) * rx * j * k, Math.sin(a) * ry * j * k] as [number, number];
   });
+const PLASTER: StyleProps = { material: 'flat', color: '#ebe5da', height: 2.8 };
+const FLOOR_WOOD: StyleProps = { material: 'wood', color: '#a8794e', variation: 0.5 };
+const FLOOR_TILE: StyleProps = { material: 'tiles', color: '#e2ddd3', variation: 0.2 };
 const WATER: StyleProps = { material: 'water', color: '#2f6f8f', variation: 0.5 };
 const FIRE: StyleProps = { color: '#ff7a1f', variation: 0, glow: 1 };
 
@@ -103,6 +106,20 @@ export const PREFABS: PrefabDef[] = [
     { cmd: 'wall', points: [[-3, -2.5], [3, -2.5], [3, 2.5], [-3, 2.5]], closed: true, height: 2.8, thickness: 0.2, material: 'brick', color: '#a5532f', name: 'paredes',
       openings: [{ kind: 'door', at: [0, 2.5] }, { kind: 'window', at: [-3, 0] }, { kind: 'window', at: [3, 0] }, { kind: 'window', at: [-1.5, -2.5] }] },
     box(0, 0, 6.6, 5.6, 1.6, 2.8, { material: 'tiles', color: '#9b3a2a', profile: 'roof', name: 'telhado' }),
+  ] },
+  { id: 'house2', name: 'Casa 2 quartos', category: 'Construção', commands: [
+    box(-2, 2, 6, 4, 0.12, 0, { ...FLOOR_WOOD, room: true, name: 'Sala' }),
+    box(3, 2, 4, 4, 0.12, 0, { ...FLOOR_TILE, room: true, name: 'Cozinha' }),
+    box(-3, -2, 4, 4, 0.12, 0, { ...FLOOR_WOOD, room: true, name: 'Quarto 1' }),
+    box(0.25, -2, 2.5, 4, 0.12, 0, { ...FLOOR_TILE, color: '#cfdde3', room: true, name: 'Banheiro' }),
+    box(3.25, -2, 3.5, 4, 0.12, 0, { ...FLOOR_WOOD, room: true, name: 'Quarto 2' }),
+    { cmd: 'wall', points: [[-5, -4], [5, -4], [5, 4], [-5, 4]], closed: true, ...PLASTER, thickness: 0.2, name: 'paredes externas',
+      openings: [{ kind: 'door', at: [-2.5, 4] }, { kind: 'window', at: [0, 4], width: 1.6 }, { kind: 'window', at: [3, 4] }, { kind: 'window', at: [-5, 2] }, { kind: 'window', at: [5, 2] },
+        { kind: 'window', at: [-3, -4] }, { kind: 'window', at: [0.25, -4], width: 0.6, height: 0.6, sill: 1.5 }, { kind: 'window', at: [3.25, -4] }] },
+    { cmd: 'wall', points: [[-5, 0], [5, 0]], ...PLASTER, thickness: 0.12, name: 'parede interna', openings: [{ kind: 'door', at: [-3, 0], width: 0.8 }, { kind: 'door', at: [0.25, 0], width: 0.7 }, { kind: 'door', at: [3.25, 0], width: 0.8 }] },
+    { cmd: 'wall', points: [[-1, -4], [-1, 0]], ...PLASTER, thickness: 0.12, name: 'parede interna' },
+    { cmd: 'wall', points: [[1.5, -4], [1.5, 0]], ...PLASTER, thickness: 0.12, name: 'parede interna' },
+    { cmd: 'wall', points: [[1, 2.6], [1, 4]], ...PLASTER, thickness: 0.12, name: 'parede interna' },
   ] },
   { id: 'pool', name: 'Piscina', category: 'Construção', commands: [
     box(0, 0, 10, 6, 0.1, 0, { material: 'tiles', color: '#e4e1da', name: 'deck' }),

@@ -24,6 +24,7 @@ npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 - **Portas e janelas**: ferramentas P e J; clique numa parede (2D ou 3D) e a parede ganha o vão, com folha de porta, vidro e moldura. Arraste para reposicionar.
 - **Escadas, rampas e telhados**: qualquer bloco vira escada, rampa ou telhado de duas águas no painel "Forma 3D"; "Até o andar de cima" ajusta a altura sozinho.
 - **Biblioteca de peças** (tecla B): árvores, pinheiros, arbustos, pedras, lago, rio, fogueira, tocha, piscina, móveis, casinha, torre, poço, cerca, poste, rua e carro. Clique ou arraste para o 2D/3D; a peça assenta sozinha sobre o piso embaixo. Salve qualquer seleção como peça sua.
+- **Planta de casa**: marque qualquer piso ou cômodo como *Cômodo* e a planta mostra o nome e a área (m²). A peça *Casa 2 quartos* já vem com sala, cozinha, quartos, banheiro, portas e janelas, pronta para editar.
 - **Organizar**: agrupar (Ctrl+G), copiar/recortar/colar (Ctrl+C/X/V), espelhar e repetir em série (cercas, colunas, muros).
 - **Formas redondas**: cone, cúpula e esfera para círculos; pirâmide para polígonos.
 - **Terreno com relevo** (tecla T): crie um terreno (já com morros, se quiser) e esculpa com o pincel no 2D ou no 3D: subir, descer (Shift), suavizar, aplanar e morros. `[` e `]` mudam o tamanho do pincel. No 2D o relevo aparece sombreado com curvas de nível.

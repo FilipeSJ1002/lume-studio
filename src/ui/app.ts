@@ -380,6 +380,7 @@ export function mountApp(root: HTMLElement, store: Store) {
         <button id="pDelPts">Remover pontos</button></div>
         ${!ci ? `<div class="help">Selecione 2 pontos de estruturas diferentes (Ctrl + clique) para conectar.<br>Ou arraste um ponto até outro: o ímã conecta.</div>` : ''}</div>` : ''}
       ${multi ? '' : `<div class="row"><input type="text" id="pName" placeholder="Nome (ex.: parede norte)" value="${esc(s.name)}"></div>`}
+      ${allClosed && !s.terrain ? `<div class="row"><label class="chk" title="A planta mostra o nome e a área (m²) no centro"><input type="checkbox" id="pRoom" ${list.every(x => x.room) ? 'checked' : ''}> Cômodo: mostrar nome e área</label></div>` : ''}
       <div class="row"><label>Cor ${mixed('color') ? '<span>vários</span>' : ''}</label><div class="swatches">${swatches(mixed('color') ? '' : s.color)}</div></div>
       ${allClosed ? `<div class="row"><label>Tipo 3D</label><div class="seg" id="pMode"><button data-m="solid" class="${!mixed('mode') && s.mode === 'solid' ? 'on' : ''}">Bloco</button><button data-m="walls" class="${!mixed('mode') && s.mode === 'walls' ? 'on' : ''}">Paredes</button></div></div>` : ''}
       ${list.every(x => x.closed && x.mode === 'solid' && x.kind === s.kind) ? `<div class="row"><label>Forma 3D</label><div class="seg" id="pProf">${profilesFor(s).map(pf =>
@@ -429,6 +430,8 @@ export function mountApp(root: HTMLElement, store: Store) {
     const updAll = (props: Record<string, unknown>) => safe(() => store.exec(list.map(x => ({ cmd: 'update', id: x.id, ...props }) as Command)));
     el.querySelectorAll<HTMLElement>('.sw').forEach(d => (d.onclick = () => updAll({ color: d.dataset.c })));
     $<HTMLInputElement>('pColor').onchange = e => updAll({ color: (e.target as HTMLInputElement).value });
+    const pRoom = document.getElementById('pRoom') as HTMLInputElement | null;
+    if (pRoom) pRoom.onchange = () => updAll({ room: pRoom.checked });
     if (!multi) $<HTMLInputElement>('pName').onchange = e => updAll({ name: (e.target as HTMLInputElement).value });
     el.querySelectorAll<HTMLElement>('.mat').forEach(b => (b.onclick = () => {
       const m = b.dataset.mat as MaterialKind;

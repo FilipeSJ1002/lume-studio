@@ -54,6 +54,8 @@ export interface Shape {
   steps: number;
   /** Direção da subida/cumeeira em graus (0, 90, 180, 270), somada à rotação. */
   dir: number;
+  /** Cômodo: a planta mostra o nome e a área (m²). */
+  room: boolean;
   /** Brilho próprio 0..1 (lâmpadas, lava, telas). À noite, as que brilham iluminam em volta. */
   glow: number;
   /** Grupo: formas com o mesmo id de grupo são selecionadas e movidas juntas ('' = sem grupo). */
@@ -95,7 +97,7 @@ export function normalizeScene(raw: Partial<Scene>): Scene {
     material: s.material ?? 'flat',
     variation: s.variation ?? 0.35,
     wear: s.wear ?? 0,
-    openings: s.openings ?? [], profile: s.profile ?? 'flat', steps: s.steps ?? 12, dir: s.dir ?? 0, group: s.group ?? '', terrain: s.terrain ?? null, glow: s.glow ?? 0,
+    openings: s.openings ?? [], profile: s.profile ?? 'flat', steps: s.steps ?? 12, dir: s.dir ?? 0, group: s.group ?? '', terrain: s.terrain ?? null, glow: s.glow ?? 0, room: !!s.room,
     ctrl: s.ctrl ?? s.points.map(() => null),
   })) as Shape[];
   return { shapes, levels, nextId: raw.nextId ?? shapes.length + 1, env: { ...defaultEnv(), ...(raw.env ?? {}) } };
@@ -139,7 +141,7 @@ export interface ShapeInit {
   center?: Vec2; radius?: number;
   name?: string; color?: string; thickness?: number; height?: number; elevation?: number; rotation?: number; scale?: number; mode?: 'solid' | 'walls';
   level?: string; material?: MaterialKind; variation?: number; wear?: number;
-  profile?: Profile; steps?: number; dir?: number; glow?: number;
+  profile?: Profile; steps?: number; dir?: number; glow?: number; room?: boolean;
 }
 
 export function createShape(scene: Scene, o: ShapeInit): Shape {
@@ -151,7 +153,7 @@ export function createShape(scene: Scene, o: ShapeInit): Shape {
     height: o.height ?? (o.closed || o.kind === 'circle' ? 0.2 : DEFAULT_STYLE.height),
     elevation: o.elevation ?? 0, mode: o.mode ?? 'solid',
     level: o.level ?? scene.levels[0].id, material: o.material ?? 'flat', variation: o.variation ?? 0.35, wear: o.wear ?? 0,
-    openings: [], profile: o.profile ?? 'flat', steps: o.steps ?? 12, dir: o.dir ?? 0, group: '', terrain: null, glow: o.glow ?? 0,
+    openings: [], profile: o.profile ?? 'flat', steps: o.steps ?? 12, dir: o.dir ?? 0, group: '', terrain: null, glow: o.glow ?? 0, room: !!o.room,
   };
   if (o.kind === 'circle') {
     if (!o.center || !o.radius) throw new Error('círculo precisa de center e radius');
