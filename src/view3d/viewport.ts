@@ -159,9 +159,21 @@ export class Viewport3D {
     g.name = 'LumeScene';
     return g;
   }
-  exportGLB(): Promise<ArrayBuffer> {
+  /**
+   * glTF binário. Com `collision`, cada forma ganha um filho "<id>-colonly": o Godot cria a colisão
+   * (StaticBody) sozinho ao importar; portas e vidros ficam sem colisão para dar para passar.
+   */
+  exportGLB(opts: { collision?: boolean } = {}): Promise<ArrayBuffer> {
     this.rebuild();
-    return new GLTFExporter().parseAsync(this.exportGroup(), { binary: true }) as Promise<ArrayBuffer>;
+    const g = this.exportGroup();
+    if (opts.collision) {
+      const colMat = new THREE.MeshBasicMaterial({ color: 0xff00ff });
+      for (const m of [...g.children] as THREE.Mesh[]) {
+        if (!m.isMesh || m.userData.opening) continue;
+        const c = new THREE.Mesh(m.geometry, colMat); c.name = `${m.userData.id}-colonly`; m.add(c);
+      }
+    }
+    return new GLTFExporter().parseAsync(g, { binary: true }) as Promise<ArrayBuffer>;
   }
   exportOBJ(): string { this.rebuild(); return new OBJExporter().parse(this.exportGroup()); }
 }

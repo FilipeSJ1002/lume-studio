@@ -60,9 +60,11 @@ export class WalkMode {
     this.vp.content.traverse(o => { if ((o as THREE.Mesh).isMesh && !o.userData.opening) out.push(o); });
     return out;
   }
-  private groundAt(x: number, z: number, fromY: number, solids: THREE.Object3D[]) {
+  /** Primeira superfície abaixo de fromY; com `lowest`, a mais baixa (o chão, mesmo dentro de uma casa com telhado). */
+  private groundAt(x: number, z: number, fromY: number, solids: THREE.Object3D[], lowest = false) {
     this.ray.set(new THREE.Vector3(x, fromY, z), new THREE.Vector3(0, -1, 0)); this.ray.far = 500;
-    const h = this.ray.intersectObjects(solids, false)[0];
+    const hits = this.ray.intersectObjects(solids, false).filter(h => (h.face?.normal.y ?? 1) >= 0 || !lowest);
+    const h = lowest ? hits[hits.length - 1] : hits[0];
     return h ? h.point.y : 0; // chão infinito em 0
   }
   private blocked(from: THREE.Vector3, dir: THREE.Vector3, dist: number, solids: THREE.Object3D[]) {
@@ -79,7 +81,7 @@ export class WalkMode {
     this.saved = { pos: cam.position.clone(), target: t };
     const solids = this.solids();
     // começa no ponto para onde a câmera olhava, em cima do que houver ali
-    this.feet.set(t.x, 0, t.z); this.feet.y = this.groundAt(t.x, t.z, 200, solids);
+    this.feet.set(t.x, 0, t.z); this.feet.y = this.groundAt(t.x, t.z, 200, solids, true);
     const dir = new THREE.Vector3().subVectors(t, cam.position); this.yaw = Math.atan2(-dir.x, -dir.z); this.pitch = 0;
     this.vy = 0; this.keys.clear(); this.active = true; this.vp.freeCamera = true; this.vp.controls.enabled = false;
     this.overlay.style.display = this.cross.style.display = ''; this.last = performance.now();

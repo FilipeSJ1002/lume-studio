@@ -79,6 +79,7 @@ export function mountApp(root: HTMLElement, store: Store) {
   <div class="pop" id="lib"></div>
   <div class="pop" id="exp">
     <button data-exp="glb">glTF binário <small>.glb</small></button>
+    <button data-exp="glbcol" title="Cada forma leva uma colisão: o Godot cria os corpos sozinho ao importar">glTF para jogo, com colisões <small>.glb</small></button>
     <button data-exp="obj">OBJ <small>.obj</small></button>
     <button data-exp="json">Projeto Lume <small>.lume.json</small></button>
     <button data-exp="copy">Copiar JSON da cena</button>
@@ -96,7 +97,10 @@ export function mountApp(root: HTMLElement, store: Store) {
   plan.onToast = toast;
   const walk = new WalkMode(view3d);
   plan.onCursor = p => ($('stPos').textContent = `x ${p.x.toFixed(2)}  y ${p.y.toFixed(2)}`);
-  (window as unknown as { Lume: unknown }).Lume = createApi(store, view3d);
+  (window as unknown as { Lume: unknown }).Lume = Object.assign(createApi(store, view3d), {
+    /** Modo caminhar em primeira pessoa (para conferir a escala do mapa). */
+    walk: { start: () => walk.start(), stop: () => walk.stop(), get active() { return walk.active; }, get position() { return walk.position; } },
+  });
 
   // ----- ferramentas e vista -----
   const setTool = (t: Tool) => {
@@ -221,6 +225,7 @@ export function mountApp(root: HTMLElement, store: Store) {
     try {
       const k = b.dataset.exp;
       if (k === 'glb') { download(await view3d.exportGLB(), 'lume-cena.glb', 'model/gltf-binary'); toast('GLB exportado'); }
+      if (k === 'glbcol') { download(await view3d.exportGLB({ collision: true }), 'lume-mapa.glb', 'model/gltf-binary'); toast('GLB com colisões exportado'); }
       if (k === 'obj') { download(view3d.exportOBJ(), 'lume-cena.obj', 'text/plain'); toast('OBJ exportado'); }
       if (k === 'json') { download(JSON.stringify(store.toProject()), 'projeto.lume.json', 'application/json'); toast('Projeto salvo'); }
       if (k === 'copy') { await navigator.clipboard.writeText(JSON.stringify(store.toJSON(), null, 2)); toast('JSON copiado'); }

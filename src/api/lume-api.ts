@@ -9,7 +9,7 @@ import { parseProject, summarize } from '../core/project';
 import { PREFABS } from '../core/prefabs';
 
 export const API_SPEC = {
-  name: 'Lume Studio', version: '0.5',
+  name: 'Lume Studio', version: '0.6',
   units: 'metros. Plano: x para a direita, y para baixo (vista de cima). Altura 3D = height, base = elevation.',
   entry: 'window.Lume.run([...comandos])  — atômico: se um comando falhar, nada muda.',
   commands: {
@@ -36,6 +36,8 @@ export const API_SPEC = {
     updateOpening: { id: 'string', kind: "'door' | 'window'", at: '[x,y]', width: 'number', height: 'number', sill: 'number' },
     removeOpening: { id: 'string' },
     place: { prefab: 'id de uma peça pronta (veja prefabs)', at: '[x,y] onde colocar', rotation: 'graus (opcional)', scale: 'fator (opcional)', onTop: 'bool (padrão true: assenta sobre o piso embaixo)', group: 'bool (padrão true)', level: 'andar (opcional)' },
+    terrain: { x: 'number', y: 'number', w: 'largura (m)', h: 'profundidade (m)', cell: 'tamanho da célula da grade (m, padrão 1)', hills: 'altura dos morros gerados (m, opcional)', seed: 'semente dos morros', size: 'tamanho típico dos morros (m)', '...estilo': 'height = espessura da base (padrão 0,3)' },
+    sculpt: { id: 'terreno', at: '[x,y] (sem at = terreno inteiro)', radius: 'raio do pincel (m, padrão 3)', amount: 'm para raise/lower/noise; 0..1 para smooth/flatten', mode: "'raise' | 'lower' | 'smooth' | 'flatten' | 'noise'", target: 'altura do relevo para flatten (m)', seed: 'semente (noise)' },
     group: { ids: '[id, ...] (2 ou mais): passam a ser selecionadas e movidas juntas' },
     ungroup: { ids: '[id, ...]: desfaz os grupos dessas formas' },
     array: { ids: '[id, ...]', count: 'total de itens incluindo o original (2..200)', dx: 'passo em x (m)', dy: 'passo em y (m)', rotate: 'graus por cópia, girando em volta do centro do conjunto' },
@@ -53,9 +55,11 @@ export const API_SPEC = {
   prefabs: Object.fromEntries(PREFABS.map(p => [p.id, `${p.name} (${p.category})`])),
   notes: [
     'Coordenadas de getScene são finais (já com rotação e escala). Em add, rotation/scale giram/escalam os pontos dados em volta do centro deles.',
+    'Terrenos: place assenta as peças no relevo. getScene inclui a grade (terrain: cell, nx, ny, h).',
     'run() devolve um id por comando; Lume.created() lista todas as formas criadas pelo último run (no MCP: "Formas criadas").',
   ],
   example: [
+    { cmd: 'terrain', x: -20, y: -20, w: 50, h: 50, hills: 0, height: 0.1, name: 'terreno' },
     { cmd: 'rect', x: 0, y: 0, w: 10, h: 8, height: 0.2, material: 'tiles', color: '#d9d6cf', name: 'piso' },
     { cmd: 'wall', points: [[0, 0], [10, 0], [10, 8], [0, 8]], closed: true, height: 3, thickness: 0.2, material: 'brick', color: '#a5532f', variation: 0.6, wear: 0.3, name: 'paredes',
       openings: [{ kind: 'door', at: [5, 8] }, { kind: 'window', at: [0, 4] }] },
@@ -89,7 +93,8 @@ export function createApi(store: Store, view3d: Viewport3D) {
     undo: () => store.undo(),
     redo: () => store.redo(),
     /** Exporta GLB (glTF binário) como ArrayBuffer. */
-    exportGLB: () => view3d.exportGLB(),
+    /** { collision: true } adiciona colisões no padrão do Godot (nós "-colonly"). */
+    exportGLB: (opts: { collision?: boolean } = {}) => view3d.exportGLB(opts),
     exportOBJ: () => view3d.exportOBJ(),
     /** Imagem PNG (data URL) da vista 3D: útil para a IA "ver" o resultado. */
     snapshot3D: () => view3d.renderer.domElement.toDataURL('image/png'),
