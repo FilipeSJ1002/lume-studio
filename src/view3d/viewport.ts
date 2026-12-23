@@ -86,11 +86,12 @@ export class Viewport3D {
       this.content.remove(c);
       // geometrias ficam no cache do mesh-builder; só os materiais são descartados
       c.traverse(o => {
-        const m = o as THREE.Mesh; if (o.userData.own) m.geometry?.dispose();
+        const m = o as THREE.Mesh; if (o.userData.own && !o.userData.batch) m.geometry?.dispose();
         const mat = m.material as THREE.Material | undefined; if (mat && !mat.userData.shared) mat.dispose();
       });
     }
-    const lines: THREE.BufferGeometry[] = [];
+    const lines: { geo: THREE.BufferGeometry; m: THREE.Matrix4 }[] = [];
+    const batchable = new Map<THREE.Material, THREE.Mesh[]>();
     for (const s of this.store.scene.shapes) {
       if (!levelOf(this.store.scene, s).visible) continue;
       let built: ReturnType<typeof buildGeometry>;
@@ -108,20 +109,60 @@ export class Viewport3D {
         edges.name = '__edges'; edges.raycast = () => {}; mesh.add(edges);
       } else if (built.edges.getAttribute('position')) {
         // contornos das formas não selecionadas: juntados num desenho só (uma chamada à placa de vídeo)
-        mesh.updateMatrix(); lines.push(built.edges.clone().applyMatrix4(mesh.matrix));
+        mesh.updateMatrix(); lines.push({ geo: built.edges, m: mesh.matrix });
+      }
+      // peças paradas (não selecionadas, sem vãos, sem água/brilho) entram num bloco por material
+      if (!isSel && !s.terrain && !s.openings.length && s.material !== 'water' && !(s.glow > 0)) {
+        mesh.updateMatrix(); const arr = batchable.get(mat); arr ? arr.push(mesh) : batchable.set(mat, [mesh]);
       }
       this.content.add(mesh);
       for (const o of s.openings) this.addOpeningMeshes(mesh, s, o);
     }
+    const used = new Set<string>();
     if (lines.length) {
-      const merged = new THREE.LineSegments(mergeGeometries(lines, false)!, new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25 }));
-      lines.forEach(g => g.dispose());
-      merged.name = '__edges'; merged.userData.own = true; merged.raycast = () => {}; // não atrapalha cliques
-      this.content.add(merged);
+      const g = this.merged('e', lines, used);
+      if (g) {
+        const merged = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25 }));
+        merged.name = '__edges'; merged.userData = { own: true, batch: true }; merged.raycast = () => {}; // não atrapalha cliques
+        this.content.add(merged);
+      }
     }
+    // blocos: a placa de vídeo desenha um bloco por material em vez de uma peça por vez.
+    // As peças originais continuam na cena, invisíveis: servem para clique, colisão e exportação.
+    for (const [mat, meshes] of batchable) {
+      if (meshes.length < 4) continue;
+      const g = this.merged((mat as THREE.Material).uuid, meshes.map(m => ({ geo: m.geometry, m: m.matrix })), used);
+      if (!g) continue;
+      const b = new THREE.Mesh(g, mat); b.castShadow = b.receiveShadow = true;
+      b.name = '__batch'; b.userData = { own: true, batch: true }; b.raycast = () => {};
+      meshes.forEach(m => (m.visible = false));
+      this.content.add(b);
+    }
+    for (const [k, g] of this.batches) if (!used.has(k)) { g.dispose(); this.batches.delete(k); }
     this.grid.visible = this.store.settings.grid;
     this.grid.position.y = this.store.level.elevation + 0.002; // a grade acompanha o andar ativo
     if (!this.fitted && this.store.scene.shapes.length) { this.fit(); this.fitted = true; }
+  }
+
+  /** Geometrias juntadas, guardadas pela lista de peças: editar uma peça selecionada não refaz os blocos. */
+  private batches = new Map<string, THREE.BufferGeometry>();
+  private merged(tag: string, parts: { geo: THREE.BufferGeometry; m: THREE.Matrix4 }[], used: Set<string>) {
+    const key = tag + '|' + parts.map(p => p.geo.uuid + ':' + p.m.elements.map(x => x.toFixed(4)).join(',')).join(';');
+    used.add(key);
+    let g = this.batches.get(key);
+    if (g) return g;
+    const names = Object.keys(parts[0].geo.attributes).filter(n => parts.every(p => p.geo.getAttribute(n)));
+    const list = parts.map(p => {
+      const src = p.geo.index ? p.geo.toNonIndexed() : p.geo, c = new THREE.BufferGeometry();
+      for (const n of names) c.setAttribute(n, src.getAttribute(n).clone());
+      if (src !== p.geo) src.dispose();
+      return c.applyMatrix4(p.m);
+    });
+    g = mergeGeometries(list, false) ?? undefined;
+    list.forEach(x => x.dispose());
+    if (!g) return null;
+    this.batches.set(key, g);
+    return g;
   }
 
   /** Ondulação da água: desloca o relevo das superfícies de água com o tempo. */
@@ -277,7 +318,8 @@ export class Viewport3D {
   /** Grupo limpo (sem bordas/auxiliares) pronto para exportar. */
   private exportGroup() {
     const g = this.content.clone(true);
-    g.traverse(o => { o.children.filter(c => c.name === '__edges').forEach(c => o.remove(c)); });
+    g.traverse(o => { o.children.filter(c => c.name === '__edges' || c.userData.batch).forEach(c => o.remove(c)); });
+    g.traverse(o => (o.visible = true)); // peças que estavam nos blocos voltam a ser objetos próprios
     g.children.forEach(m => { const mat = ((m as THREE.Mesh).material as THREE.MeshStandardMaterial).clone(); mat.emissive.set(0); (m as THREE.Mesh).material = mat; (mat as THREE.MeshStandardMaterial).bumpMap = null; });
     g.name = 'LumeScene';
     return g;

@@ -32,7 +32,7 @@ npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 - **Colocar ao longo da linha**: selecione uma linha (rua, trilha, divisa) e coloque cerca, muro, postes, árvores ou tochas seguindo o desenho, dos dois lados se quiser.
 - **Ver o dia passar** (Ambiente): o ciclo de 24 h em ~48 s, sem mudar a hora salva.
 - **Trena** (M): arraste entre dois pontos para ver distância, ângulo e Δx/Δy; gruda nos cantos das formas.
-- **Mundos grandes mais leves**: peças iguais dividem a mesma geometria e o mesmo material, e os contornos viram um só desenho.
+- **Mundos grandes mais leves**: peças paradas são desenhadas em blocos por material (floresta pronta: de ~1.100 para ~40 chamadas de desenho por quadro), peças iguais dividem geometria e material.
 - **Foto da vista 3D** (Exportar → Foto da vista 3D): PNG em alta resolução, sem grade nem linhas de edição.
 - **Imagem da planta** (Exportar → Imagem da planta): PNG em alta resolução com nomes, áreas, portas, móveis e escala gráfica.
 - **Organizar**: agrupar (Ctrl+G), copiar/recortar/colar (Ctrl+C/X/V), espelhar e repetir em série (cercas, colunas, muros).
