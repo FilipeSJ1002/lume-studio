@@ -5,7 +5,7 @@ import type { Store } from '../core/store';
 import type { Command } from '../core/commands';
 import { type Shape, type MaterialKind, type Profile, MATERIALS, MATERIAL_COLORS, profilesFor, levelOf, baseY, bounds } from '../core/scene';
 import { PREFAB_CATEGORIES } from '../core/prefabs';
-import { type SculptMode, SCULPT_MODES } from '../core/terrain';
+import { type SculptMode, type PaintLayer, SCULPT_MODES, PAINT_LAYERS } from '../core/terrain';
 import { type UserPrefab, builtinList, prefabShapes, packShapes, thumbnail, loadUserPrefabs, saveUserPrefabs } from './library';
 import type { Vec2 } from '../core/geometry';
 import { textureFor } from '../view3d/materials';
@@ -319,20 +319,28 @@ export function mountApp(root: HTMLElement, store: Store) {
   const SCULPT_NAMES: Record<SculptMode, string> = { raise: 'Subir', lower: 'Descer', smooth: 'Suavizar', flatten: 'Aplanar', noise: 'Morros' };
   const newTerrain = { w: 40, d: 40, cell: 1, hills: true };
   const terrains = () => store.scene.shapes.filter(x => x.terrain && x.level === store.activeLevel);
+  const SCATTER_SETS = [
+    { name: 'Floresta de pinheiros', prefabs: ['pine', 'pine', 'pine', 'tree'], spacing: 2.2 },
+    { name: 'Bosque', prefabs: ['tree', 'tree', 'bush', 'pine'], spacing: 2.6 },
+    { name: 'Arbustos', prefabs: ['bush'], spacing: 1.4 },
+    { name: 'Pedras', prefabs: ['rock', 'rock', 'bush'], spacing: 1.8 },
+  ];
   const renderSculpt = () => {
     const el = $('props'), b = store.brush, has = terrains().length > 0;
     el.innerHTML = `<h3>Esculpir terreno</h3>
-      ${has ? `<div class="row"><label>Pincel</label><div class="seg" id="bMode">${SCULPT_MODES.map(m => `<button data-m="${m}" class="${b.mode === m ? 'on' : ''}">${SCULPT_NAMES[m]}</button>`).join('')}</div></div>
+      ${has ? `<div class="row"><label>Pincel</label><div class="seg" id="bMode">${SCULPT_MODES.map(m => `<button data-m="${m}" class="${!b.paint && b.mode === m ? 'on' : ''}">${SCULPT_NAMES[m]}</button>`).join('')}</div></div>
+      <div class="row"><label>Pintar caminhos e solo</label><div class="paints" id="bPaint">${PAINT_LAYERS.filter(l => l.color).map(l => `<button data-p="${l.id}" class="${b.paint === l.id ? 'on' : ''}" title="${l.name}"><i style="background:${l.color}"></i>${l.name}</button>`).join('')}<button data-p="erase" class="${b.paint === 'erase' ? 'on' : ''}" title="Apagar pintura"><i class="er"></i>Apagar</button></div></div>
       <div class="row"><label>Tamanho <span id="bRv">${b.radius.toFixed(1)} m</span></label><input type="range" id="bR" min="0.5" max="20" step="0.5" value="${b.radius}"></div>
       <div class="row"><label>Força <span id="bSv">${Math.round(b.strength * 100)}%</span></label><input type="range" id="bS" min="0.05" max="1" step="0.05" value="${b.strength}"></div>
-      <div class="help"><span class="badge">Arrastar</span> no terreno (2D ou 3D) aplica o pincel<br><span class="badge">Shift</span> inverte subir/descer · <span class="badge">[ ]</span> tamanho do pincel<br>Fora do terreno, no 3D, o arraste gira a câmera.</div>` : ''}
+      <div class="help"><span class="badge">Arrastar</span> no terreno (2D ou 3D) aplica o pincel<br><span class="badge">Shift</span> inverte subir/descer (pintando: apaga) · <span class="badge">[ ]</span> tamanho do pincel<br>Fora do terreno, no 3D, o arraste gira a câmera.</div>` : ''}
       <h3 style="margin-top:16px">${has ? 'Outro terreno' : 'Criar terreno'}</h3>
       <div class="row"><label>Tamanho (m)</label><div class="inl"><input type="number" id="tW" min="2" max="500" value="${newTerrain.w}" title="Largura"> × <input type="number" id="tD" min="2" max="500" value="${newTerrain.d}" title="Profundidade"></div></div>
       <div class="row"><label>Detalhe</label><div class="seg" id="tCell">${[2, 1, 0.5].map(c => `<button data-c="${c}" class="${newTerrain.cell === c ? 'on' : ''}">${c === 2 ? 'Baixo' : c === 1 ? 'Médio' : 'Alto'}</button>`).join('')}</div></div>
       <div class="row"><label class="chk"><input type="checkbox" id="tHills" ${newTerrain.hills ? 'checked' : ''}> Já com morros</label></div>
       <div class="row btns"><button id="tNew" class="primary">${icons.sculpt}Criar terreno</button></div>
       <div class="help">O terreno nasce centrado na vista da planta, no andar ativo. Peças colocadas em cima assentam no relevo.</div>`;
-    el.querySelectorAll<HTMLElement>('#bMode button').forEach(x => (x.onclick = () => { b.mode = x.dataset.m as SculptMode; renderSculpt(); }));
+    el.querySelectorAll<HTMLElement>('#bMode button').forEach(x => (x.onclick = () => { b.mode = x.dataset.m as SculptMode; b.paint = null; renderSculpt(); }));
+    el.querySelectorAll<HTMLElement>('#bPaint button').forEach(x => (x.onclick = () => { b.paint = x.dataset.p as PaintLayer; renderSculpt(); }));
     const bR = document.getElementById('bR') as HTMLInputElement | null, bS = document.getElementById('bS') as HTMLInputElement | null;
     if (bR) bR.oninput = () => { b.radius = +bR.value; $('bRv').textContent = b.radius.toFixed(1) + ' m'; plan.redraw(); };
     if (bS) bS.oninput = () => { b.strength = +bS.value; $('bSv').textContent = Math.round(b.strength * 100) + '%'; };
@@ -380,7 +388,9 @@ export function mountApp(root: HTMLElement, store: Store) {
         ${(s.profile === 'stairs' || s.profile === 'ramp') && nextLevelGap(s) ? `<button id="pToNext" title="Altura exata até o piso do andar de cima">Até o andar de cima</button>` : ''}</div>` : ''}
       ${s.profile === 'stairs' ? slider('steps', 'Degraus', 2, 40, 1, s.steps, FMT.steps) : ''}` : ''}
       ${!multi && s.terrain ? `<div class="row"><label>Relevo <span>${s.terrain.nx}×${s.terrain.ny} células de ${s.terrain.cell} m</span></label><div class="btns">
-        <button id="tSculpt">${icons.sculpt}Esculpir (T)</button><button id="tHillsAll" title="Soma morros aleatórios no terreno todo">Gerar morros</button><button id="tFlat" title="Zera o relevo">Aplanar tudo</button></div></div>` : ''}
+        <button id="tSculpt">${icons.sculpt}Esculpir (T)</button><button id="tHillsAll" title="Soma morros aleatórios no terreno todo">Gerar morros</button><button id="tFlat" title="Zera o relevo">Aplanar tudo</button></div></div>
+      <div class="row"><label>Espalhar vegetação</label><div class="inl"><select id="scKind">${SCATTER_SETS.map((x, i) => `<option value="${i}">${x.name}</option>`).join('')}</select>
+        <input type="number" id="scN" min="1" max="400" value="25" title="Quantidade"><button id="scGo" title="Espalha ao acaso, desviando de casas, água e caminhos">Espalhar</button></div></div>` : ''}
       <div class="row"><label>Material</label><div class="mats">${matButtons(list)}</div></div>
       ${list.some(x => x.material !== 'flat') ? slider('variation', 'Variação de pigmento', 0, 1, 0.05, s.variation, FMT.variation) : ''}
       ${slider('wear', 'Desgaste / sujeira', 0, 1, 0.05, s.wear, FMT.wear)}
@@ -459,6 +469,11 @@ export function mountApp(root: HTMLElement, store: Store) {
     if (!multi && s.terrain) {
       $('tSculpt').onclick = () => setTool('sculpt');
       $('tHillsAll').onclick = () => safe(() => store.exec({ cmd: 'sculpt', id: s.id, amount: Math.max(1, Math.min(s.terrain!.nx, s.terrain!.ny) * s.terrain!.cell / 14), mode: 'noise', seed: Math.floor(Math.random() * 1e6) }));
+      $('scGo').onclick = () => safe(() => {
+        const set = SCATTER_SETS[+$<HTMLSelectElement>('scKind').value], n = Math.max(1, Math.min(400, +$<HTMLInputElement>('scN').value || 25));
+        store.exec({ cmd: 'scatter', on: s.id, prefabs: set.prefabs, count: n, spacing: set.spacing, seed: Math.floor(Math.random() * 1e6) });
+        toast(`${store.lastCreated.length} formas espalhadas · Ctrl+Z desfaz`); store.select([s.id]);
+      });
       $('tFlat').onclick = () => safe(() => store.exec({ cmd: 'sculpt', id: s.id, amount: 1, mode: 'flatten', target: 0 }));
     }
     const ids = list.map(x => x.id);

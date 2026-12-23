@@ -80,9 +80,18 @@ export class WalkMode {
     const cam = this.vp.camera, t = this.vp.controls.target.clone();
     this.saved = { pos: cam.position.clone(), target: t };
     const solids = this.solids();
-    // começa no ponto para onde a câmera olhava, em cima do que houver ali
-    this.feet.set(t.x, 0, t.z); this.feet.y = this.groundAt(t.x, t.z, 200, solids, true);
-    const dir = new THREE.Vector3().subVectors(t, cam.position); this.yaw = Math.atan2(-dir.x, -dir.z); this.pitch = 0;
+    // começa do lado de onde a câmera olha, na beira da cena (fora das casas), virado para o centro
+    const box = new THREE.Box3().setFromObject(this.vp.content);
+    let sx = t.x, sz = t.z;
+    if (!box.isEmpty()) {
+      const dx = cam.position.x - t.x, dz = cam.position.z - t.z, L = Math.hypot(dx, dz) || 1;
+      const reach = Math.min(Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * 0.42, 30);
+      sx = THREE.MathUtils.clamp(t.x + (dx / L) * reach, box.min.x + 1, box.max.x - 1);
+      sz = THREE.MathUtils.clamp(t.z + (dz / L) * reach, box.min.z + 1, box.max.z - 1);
+    }
+    this.feet.set(sx, 0, sz); this.feet.y = this.groundAt(sx, sz, 200, solids, true);
+    const dir = new THREE.Vector3(t.x - sx, 0, t.z - sz); if (dir.lengthSq() < 1e-6) dir.subVectors(t, cam.position);
+    this.yaw = Math.atan2(-dir.x, -dir.z); this.pitch = 0;
     this.vy = 0; this.keys.clear(); this.active = true; this.vp.freeCamera = true; this.vp.controls.enabled = false;
     this.overlay.style.display = this.cross.style.display = ''; this.last = performance.now();
     this.tryLock(); this.onChange(true);

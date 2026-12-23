@@ -111,3 +111,9 @@ footer .k{color:var(--accent)}
 #envPop.open{display:block}
 #envPop .btns button{padding:4px 8px;font-size:12px}
 .ticks{display:flex;justify-content:space-between;font-size:10px;color:var(--muted);margin-top:2px}
+.paints{display:flex;flex-wrap:wrap;gap:4px}
+.paints button{display:flex;align-items:center;gap:5px;padding:4px 7px;font-size:12px}
+.paints button.on{border-color:var(--accent);color:var(--accent)}
+.paints i{width:12px;height:12px;border-radius:3px;display:inline-block;border:1px solid rgba(255,255,255,.15)}
+.paints i.er{background:repeating-linear-gradient(45deg,#555 0 3px,#222 3px 6px)}
+.inl select{flex:1;min-width:0;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 6px;font:inherit}

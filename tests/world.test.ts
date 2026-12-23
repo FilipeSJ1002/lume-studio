@@ -39,3 +39,34 @@ describe('ambiente e água', () => {
     expect(st.find(tid!)!.terrain!.h.every(h => h === 0)).toBe(true);
   });
 });
+
+describe('espalhar e pintar', () => {
+  it('scatter espalha no terreno, desvia de casas e é determinístico', () => {
+    const mk = () => {
+      const st = new Store();
+      const [tid] = st.exec({ cmd: 'terrain', x: -20, y: -20, w: 40, h: 40, cell: 2 });
+      st.exec({ cmd: 'rect', x: -5, y: -5, w: 10, h: 10, height: 3, name: 'casa' } as never);
+      st.exec({ cmd: 'scatter', on: tid!, prefabs: ['pine', 'rock'], count: 30, seed: 3 });
+      return st;
+    };
+    const a = mk(), b = mk();
+    const trunks = a.scene.shapes.filter(s => s.name === 'tronco' || s.name === 'pedra' || s.name === 'copa');
+    expect(a.scene.shapes.length).toBe(b.scene.shapes.length);
+    expect(a.scene.shapes.length).toBeGreaterThan(30);
+    expect(trunks.every(s => !(Math.abs(s.x) < 5 && Math.abs(s.y) < 5))).toBe(true);
+    a.undo(); expect(a.scene.shapes.length).toBe(2);
+  });
+  it('paint pinta caminho ao longo de pontos, apaga e sobrevive ao arquivo', () => {
+    const st = new Store();
+    const [tid] = st.exec({ cmd: 'terrain', x: -10, y: -10, w: 20, h: 20, cell: 1 });
+    st.exec({ cmd: 'paint', id: tid!, layer: 'dirt', points: [[-8, 0], [8, 0]], radius: 1.5 });
+    const t = st.find(tid!)!.terrain!, k = (i: number, j: number) => j * (t.nx + 1) + i;
+    expect(t.pl![k(10, 10)]).toBe(1); expect(t.pw![k(10, 10)]).toBeGreaterThan(0.5);
+    expect(t.pw![k(10, 2)]).toBe(0);
+    const back = parseProject(JSON.parse(JSON.stringify(exportScene(st.scene))));
+    expect(back.shapes[0].terrain!.pw![k(10, 10)]).toBeCloseTo(t.pw![k(10, 10)]);
+    st.exec({ cmd: 'paint', id: tid!, layer: 'erase', amount: 1 });
+    expect(st.find(tid!)!.terrain!.pw).toBeUndefined();
+    expect(() => st.exec({ cmd: 'paint', id: tid!, layer: 'lava' as never })).toThrow();
+  });
+});

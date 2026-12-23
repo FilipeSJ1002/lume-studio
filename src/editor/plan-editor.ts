@@ -4,7 +4,7 @@ import type { Store, PointRef } from '../core/store';
 import { textureFor } from '../view3d/materials';
 import { PointsDrag, ShapesDrag, marqueeSelect, nearestVertex } from './selection-ops';
 import { SculptStroke, strokeMode } from './sculpt-ops';
-import { gridPoint } from '../core/terrain';
+import { gridPoint, PAINT_LAYERS } from '../core/terrain';
 import {
   type Shape, type Opening, toLocal, levelOf, outline, isWall, openingPlacement, OPENING_DEFAULTS, worldPoints, segmentCount, ctrlWorld, segmentMid, segmentLength, toWorld, bounds,
 } from '../core/scene';
@@ -451,17 +451,25 @@ export class PlanEditor {
   private reliefCache = new Map<string, { key: string; img: HTMLCanvasElement }>();
   private drawRelief(s: Shape) {
     const t = s.terrain!, W = t.nx + 1, H = t.ny + 1;
-    let sum = 0; for (let k = 0; k < t.h.length; k += 1) sum = (sum * 31 + Math.round(t.h[k] * 100)) | 0;
+    let sum = 0; for (let k = 0; k < t.h.length; k += 1) sum = (sum * 31 + Math.round(t.h[k] * 100) + (t.pw ? t.pl![k] * 7919 + Math.round(t.pw[k] * 50) : 0)) | 0;
     const key = `${t.nx}x${t.ny}:${sum}`;
     let e = this.reliefCache.get(s.id);
     if (!e || e.key !== key) {
       const img = document.createElement('canvas'); img.width = W; img.height = H;
+      const pal = PAINT_LAYERS.map(l => l.color ? [1, 3, 5].map(i => parseInt(l.color.slice(i, i + 2), 16)) : null);
       const g = img.getContext('2d')!, data = g.createImageData(W, H), at = (i: number, j: number) => t.h[Math.max(0, Math.min(t.ny, j)) * W + Math.max(0, Math.min(t.nx, i))];
       for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
         const dx = (at(i + 1, j) - at(i - 1, j)) / (2 * t.cell), dy = (at(i, j + 1) - at(i, j - 1)) / (2 * t.cell);
         const shade = Math.max(-1, Math.min(1, -(dx + dy) * 0.9)), h = at(i, j);
         const contour = Math.floor(h) !== Math.floor(at(i + 1, j)) || Math.floor(h) !== Math.floor(at(i, j + 1));
         const o = (j * W + i) * 4, c = shade > 0 ? 255 : 0;
+        const pc = t.pw && t.pw[j * W + i] > 0.05 ? pal[t.pl![j * W + i]] : null;
+        if (pc && !contour) {
+          // camada pintada (caminho, areia...) com o sombreado do relevo por cima
+          const w = t.pw![j * W + i], k = 1 + shade * 0.35;
+          data.data[o] = pc[0] * k; data.data[o + 1] = pc[1] * k; data.data[o + 2] = pc[2] * k; data.data[o + 3] = Math.round(w * 235);
+          continue;
+        }
         data.data[o] = data.data[o + 1] = data.data[o + 2] = contour ? 20 : c;
         data.data[o + 3] = contour ? 110 : Math.round(Math.abs(shade) * 170);
       }

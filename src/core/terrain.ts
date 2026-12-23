@@ -4,7 +4,47 @@
  */
 import { type Vec2, v } from './geometry';
 
-export interface TerrainGrid { cell: number; nx: number; ny: number; h: number[] }
+export interface TerrainGrid {
+  cell: number; nx: number; ny: number; h: number[];
+  /** Pintura por vértice (opcional): camada (índice em PAINT_LAYERS, 0 = nenhuma) e intensidade 0..1. */
+  pl?: number[]; pw?: number[];
+}
+/** Camadas de pintura do terreno (caminhos, praias, encostas). O índice 0 é a cor da própria forma. */
+export const PAINT_LAYERS = [
+  { id: 'base', name: 'Base', color: '' },
+  { id: 'dirt', name: 'Terra', color: '#7a5b3a' },
+  { id: 'sand', name: 'Areia', color: '#d2bb86' },
+  { id: 'rock', name: 'Pedra', color: '#7c7a74' },
+  { id: 'grass', name: 'Grama', color: '#4a7428' },
+  { id: 'snow', name: 'Neve', color: '#eef2f5' },
+] as const;
+export type PaintLayer = Exclude<(typeof PAINT_LAYERS)[number]['id'], 'base'> | 'erase';
+export const PAINT_IDS: readonly PaintLayer[] = ['dirt', 'sand', 'rock', 'grass', 'snow', 'erase'];
+
+export interface PaintOp { at: Vec2; radius: number; layer: PaintLayer; amount: number }
+/** Pinta (ou apaga) uma camada com queda suave. Camadas diferentes se substituem aos poucos. */
+export function paint(t: TerrainGrid, op: PaintOp) {
+  const n = (t.nx + 1) * (t.ny + 1);
+  if (!t.pl || t.pl.length !== n) { t.pl = new Array(n).fill(0); t.pw = new Array(n).fill(0); }
+  const pl = t.pl, pw = t.pw!, L = op.layer === 'erase' ? 0 : PAINT_LAYERS.findIndex(l => l.id === op.layer);
+  const r = op.radius > 0 ? op.radius : Infinity, a = Math.max(0, Math.min(1, op.amount));
+  for (let j = 0; j <= t.ny; j++) for (let i = 0; i <= t.nx; i++) {
+    const p = gridPoint(t, i, j), d = Math.hypot(p.x - op.at.x, p.y - op.at.y);
+    if (d > r) continue;
+    const f = a * (r === Infinity ? 1 : Math.min(1, 1.6 * (0.5 + 0.5 * Math.cos((Math.PI * d) / r)))), k = idx(t, i, j);
+    let w = pw[k];
+    if (L === 0) w -= f;
+    else if (pl[k] === L || w <= 0) { pl[k] = L; w = Math.max(0, w) + f; }
+    else { w -= f; if (w < 0) { pl[k] = L; w = -w; } }
+    w = Math.max(0, Math.min(1, Math.round(w * 1000) / 1000));
+    pw[k] = w; if (w === 0) pl[k] = 0;
+  }
+  if (pw.every(w => w === 0)) { delete t.pl; delete t.pw; }
+}
+/** Cor final de um vértice: cor base misturada com a camada pintada. */
+export function vertexPaint(t: TerrainGrid, k: number): { layer: number; w: number } {
+  return t.pl && t.pw ? { layer: t.pl[k], w: t.pw[k] } : { layer: 0, w: 0 };
+}
 export type SculptMode = 'raise' | 'lower' | 'smooth' | 'flatten' | 'noise';
 export const SCULPT_MODES: readonly SculptMode[] = ['raise', 'lower', 'smooth', 'flatten', 'noise'];
 export const MAX_CELLS = 250 * 250;

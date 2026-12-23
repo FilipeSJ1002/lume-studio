@@ -41,6 +41,8 @@ então o que um humano faz com o mouse uma IA consegue fazer por texto, e vice-v
 | `mirror` | `ids, axis ('x'\|'y'), about?` | Espelha o conjunto |
 | `terrain` | `x, y, w, h, cell?, hills?, seed?, size?` | Terreno com grade de alturas (`cell` m, padrão 1). `hills` gera morros dessa altura |
 | `sculpt` | `id, at?, radius?, amount, mode?, target?` | Esculpe: `raise`, `lower`, `smooth`, `flatten`, `noise`. Sem `at`, vale para o terreno inteiro |
+| `paint` | `id, layer, at? \| points?, radius?, amount?` | Pinta o solo do terreno: `dirt` (terra/caminho), `sand`, `rock`, `grass`, `snow`; `erase` apaga. `points` pinta um caminho |
+| `scatter` | `prefabs, count, on? \| area?, spacing?, seed?` | Espalha peças ao acaso (floresta, pedras), desviando de casas, água e caminhos |
 | `setEnv` | `time?, sky?, fog?` | Ambiente da vista 3D: hora 0–24, céu realista, névoa 0..1 |
 | `addLevel` / `updateLevel` / `removeLevel` | `name, elevation, visible, locked` | Andares |
 
@@ -74,6 +76,8 @@ Padrões: porta 0,9 × 2,1 m; janela 1,2 × 1,1 m com peitoril de 1 m.
   { "cmd": "place", "prefab": "house", "at": [0, 0] },
   { "cmd": "place", "prefab": "lake", "at": [-14, 10] },
   { "cmd": "place", "prefab": "campfire", "at": [5, 6] },
+  { "cmd": "paint", "id": "s1", "layer": "dirt", "points": [[0, 3], [4, 10], [12, 20]], "radius": 1.2 },
+  { "cmd": "scatter", "on": "s1", "prefabs": ["pine", "pine", "tree"], "count": 40, "seed": 2 },
   { "cmd": "setEnv", "time": 18 }
 ]
 ```

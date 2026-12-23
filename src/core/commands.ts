@@ -4,7 +4,7 @@
  */
 import { type Vec2, v, add, pointInPoly, segDist } from './geometry';
 import { type Scene, type Shape, type MaterialKind, type Profile, type Opening, type OpeningKind, MATERIALS, PROFILES, OPENING_DEFAULTS, isWall, findOpening, openingPlacement, createShape, toLocal, toWorld, worldPoints, clone, normalizeScene, bounds, outline, topAt, MATERIAL_COLORS } from './scene';
-import { type TerrainGrid, type SculptMode, SCULPT_MODES, createGrid, sculpt as sculptGrid, MAX_CELLS, gridPoint } from './terrain';
+import { type TerrainGrid, type SculptMode, SCULPT_MODES, createGrid, sculpt as sculptGrid, MAX_CELLS, gridPoint, paint as paintGrid, PAINT_IDS, PAINT_LAYERS, type PaintLayer } from './terrain';
 import { findPrefab, PREFABS } from './prefabs';
 import { recognize, type RecognizeOptions } from './recognize';
 
@@ -42,6 +42,8 @@ export type Command =
   | { cmd: 'removeLevel'; id: string }
   | { cmd: 'group'; ids: string[] }
   | { cmd: 'ungroup'; ids: string[] }
+  | { cmd: 'paint'; id: string; layer: PaintLayer; at?: XY; points?: XY[]; radius?: number; amount?: number }
+  | { cmd: 'scatter'; prefabs: string[]; count: number; on?: string; area?: [number, number, number, number]; seed?: number; spacing?: number; scaleMin?: number; scaleMax?: number; level?: string }
   | { cmd: 'place'; prefab?: string; shapes?: Shape[]; at?: XY; rotation?: number; scale?: number; group?: boolean | 'keep'; level?: string; onTop?: boolean; carve?: boolean }
   | { cmd: 'array'; ids: string[]; count: number; dx?: number; dy?: number; rotate?: number }
   | { cmd: 'mirror'; ids: string[]; axis: 'x' | 'y'; about?: number }
@@ -291,6 +293,48 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       if (c.group !== false && c.group !== 'keep' && made.length > 1) { const g = newId('g'); made.forEach(s => (s.group = g)); }
       return made[0]?.id ?? null;
     }
+    case 'scatter': {
+      // espalha peças ao acaso (determinístico pela semente) numa área ou sobre uma forma fechada (ex.: terreno),
+      // desviando de construções, água e caminhos e mantendo distância mínima entre elas
+      const names = Array.isArray(c.prefabs) ? c.prefabs : [];
+      if (!names.length) throw new Error('scatter precisa de prefabs: ["pine", "tree", ...]');
+      names.forEach(n => { if (!findPrefab(n)) throw new Error(`peça desconhecida: ${n}`); });
+      if (!(Number.isInteger(c.count) && c.count >= 1 && c.count <= 400)) throw new Error('count deve ser inteiro entre 1 e 400');
+      let region: Vec2[], level = c.level ?? ctx.level, host: Shape | null = null;
+      if (c.on) {
+        host = find(c.on);
+        if (!host.closed) throw new Error('scatter on: precisa de forma fechada (terreno, gramado...)');
+        region = outline(host, 12); level = host.level;
+      } else if (c.area) { const [x, y, w, h] = c.area; region = [v(x, y), v(x + w, y), v(x + w, y + h), v(x, y + h)]; }
+      else throw new Error('scatter precisa de on (id) ou area [x, y, w, h]');
+      const lv = level ?? scene.levels[0].id, spacing = c.spacing ?? 1.6;
+      const smin = c.scaleMin ?? 0.8, smax = c.scaleMax ?? 1.25;
+      if (!(smin > 0 && smax >= smin)) throw new Error('scaleMin/scaleMax inválidos');
+      const obstacles = scene.shapes.filter(s => s.level === lv && s !== host && !s.terrain);
+      const blocked = (p: Vec2) => obstacles.some(s => {
+        const o = outline(s, 12);
+        if (s.closed && pointInPoly(p, o)) return true;
+        const pad = s.thickness / 2 + 0.6;
+        for (let i = 0; i < o.length - (s.closed ? 0 : 1); i++) if (segDist(p, o[i], o[(i + 1) % o.length]) < pad) return true;
+        return false;
+      });
+      const xs = region.map(p => p.x), ys = region.map(p => p.y), x0 = Math.min(...xs), y0 = Math.min(...ys), dw = Math.max(...xs) - x0, dh = Math.max(...ys) - y0;
+      let seed = (c.seed ?? 1) * 2654435761 >>> 0;
+      const rnd = () => { seed = (seed + 0x6d2b79f5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+      const pts: Vec2[] = [];
+      for (let tries = 0; pts.length < c.count && tries < c.count * 40; tries++) {
+        const p = v(x0 + rnd() * dw, y0 + rnd() * dh);
+        if (!pointInPoly(p, region) || blocked(p) || pts.some(q => Math.hypot(q.x - p.x, q.y - p.y) < spacing)) continue;
+        pts.push(p);
+      }
+      if (!pts.length) throw new Error('não coube nenhuma peça (área ocupada ou spacing grande demais)');
+      let first: string | null = null;
+      for (const p of pts) {
+        const id = apply(scene, { cmd: 'place', prefab: names[Math.floor(rnd() * names.length)], at: [p.x, p.y], rotation: Math.round(rnd() * 360), scale: Math.round((smin + rnd() * (smax - smin)) * 100) / 100, level: lv, carve: false }, ctx);
+        first ??= id;
+      }
+      return first;
+    }
     case 'array': {
       const src = uniq(c.ids).map(find);
       if (!src.length) throw new Error('array precisa de ids');
@@ -331,6 +375,12 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
           const t = s.terrain, h = t.h.slice();
           for (let j = 0; j <= t.ny; j++) for (let i = 0; i <= t.nx; i++)
             t.h[j * (t.nx + 1) + i] = fx ? h[j * (t.nx + 1) + (t.nx - i)] : h[(t.ny - j) * (t.nx + 1) + i];
+          for (const key of ['pl', 'pw'] as const) {
+            const src = t[key]; if (!src) continue; const out = src.slice();
+            for (let j = 0; j <= t.ny; j++) for (let i = 0; i <= t.nx; i++)
+              out[j * (t.nx + 1) + i] = fx ? src[j * (t.nx + 1) + (t.nx - i)] : src[(t.ny - j) * (t.nx + 1) + i];
+            t[key] = out;
+          }
         }
       }
       return list[0].id;
@@ -353,6 +403,23 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       if (!SCULPT_MODES.includes(mode)) throw new Error(`mode inválido (use ${SCULPT_MODES.join(', ')})`);
       if (!Number.isFinite(c.amount)) throw new Error('amount deve ser um número');
       sculptGrid(s.terrain, { at: c.at ? toLocal(s, P(c.at)) : v(0, 0), radius: c.at ? (c.radius ?? 3) / s.scale : 0, amount: c.amount, mode, target: c.target, seed: c.seed, size: c.size }, -s.height + 0.02);
+      return s.id;
+    }
+    case 'paint': {
+      const s = find(c.id);
+      if (!s.terrain) throw new Error('paint só vale para terrenos');
+      if (!PAINT_IDS.includes(c.layer)) throw new Error(`layer inválida (use ${PAINT_IDS.join(', ')})`);
+      const amount = c.amount ?? 1, r = (c.radius ?? 1.5) / s.scale;
+      if (!(r > 0)) throw new Error('radius deve ser > 0');
+      if (c.points?.length) {
+        // caminho: pinceladas ao longo da linha
+        const pts = c.points.map(p => toLocal(s, P(p))), step = Math.max(0.05, r * 0.35);
+        if (pts.length === 1) paintGrid(s.terrain, { at: pts[0], radius: r, layer: c.layer, amount });
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i], b = pts[i + 1], n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / step));
+          for (let k = i ? 1 : 0; k <= n; k++) paintGrid(s.terrain, { at: v(a.x + ((b.x - a.x) * k) / n, a.y + ((b.y - a.y) * k) / n), radius: r, layer: c.layer, amount: amount * 0.5 });
+        }
+      } else paintGrid(s.terrain, { at: c.at ? toLocal(s, P(c.at)) : v(0, 0), radius: c.at ? r : 0, layer: c.layer, amount });
       return s.id;
     }
     case 'setEnv': {
@@ -430,7 +497,9 @@ function checkGrid(t: TerrainGrid): TerrainGrid {
   const ok = t && t.cell >= 0.1 && Number.isInteger(t.nx) && Number.isInteger(t.ny) && t.nx > 0 && t.ny > 0 && t.nx * t.ny <= MAX_CELLS
     && Array.isArray(t.h) && t.h.length === (t.nx + 1) * (t.ny + 1) && t.h.every(Number.isFinite);
   if (!ok) throw new Error('terrain inválido: precisa de cell, nx, ny e h com (nx+1)*(ny+1) alturas');
-  return { cell: t.cell, nx: t.nx, ny: t.ny, h: [...t.h] };
+  const n = t.h.length, okPaint = Array.isArray(t.pl) && Array.isArray(t.pw) && t.pl.length === n && t.pw.length === n
+    && t.pl.every(l => Number.isInteger(l) && l >= 0 && l < PAINT_LAYERS.length) && t.pw.every(w => w >= 0 && w <= 1);
+  return { cell: t.cell, nx: t.nx, ny: t.ny, h: [...t.h], ...(okPaint ? { pl: [...t.pl!], pw: [...t.pw!] } : {}) };
 }
 const uniq = (ids: string[]) => { if (!Array.isArray(ids)) throw new Error('ids deve ser uma lista'); return [...new Set(ids)]; };
 function checkIndex(s: Shape, i: number) {

@@ -27,6 +27,8 @@ npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 - **Organizar**: agrupar (Ctrl+G), copiar/recortar/colar (Ctrl+C/X/V), espelhar e repetir em série (cercas, colunas, muros).
 - **Formas redondas**: cone, cúpula e esfera para círculos; pirâmide para polígonos.
 - **Terreno com relevo** (tecla T): crie um terreno (já com morros, se quiser) e esculpa com o pincel no 2D ou no 3D: subir, descer (Shift), suavizar, aplanar e morros. `[` e `]` mudam o tamanho do pincel. No 2D o relevo aparece sombreado com curvas de nível.
+- **Pintura do solo**: com o mesmo pincel, pinte caminhos de terra, praias de areia, encostas de pedra, grama e neve.
+- **Espalhar vegetação**: com o terreno selecionado, espalhe floresta, bosque, arbustos ou pedras de uma vez; as peças desviam de casas, água e caminhos.
 - **Água**: lagos, rios e piscinas com reflexo e ondulação. Ao colocar um lago ou rio sobre o terreno, ele cava o próprio leito com margem suave.
 - **Céu e hora do dia** (botão Ambiente no 3D): céu realista, sol que nasce e se põe, pôr do sol alaranjado, noite com luar e névoa. Formas com **Brilho** (postes, tochas, fogueira) acendem e iluminam em volta à noite.
 - **Modo caminhar** (tecla K): ande pelo mapa em primeira pessoa (WASD, mouse, Espaço pula, Shift corre), com gravidade, degraus e colisão, para sentir a escala real.
@@ -73,5 +75,5 @@ o que dá desfazer/refazer, validação e lotes atômicos de graça, e prepara o
 2. ~~Andares~~ · ~~Materiais procedurais~~ · ~~Servidor MCP~~
 3. ~~Portas e janelas~~ · ~~Escadas, rampas e telhados~~
 4. ~~Biblioteca de peças~~ · ~~Grupos, copiar/colar, espelhar, repetir~~ · ~~Terreno com relevo~~ · ~~Água~~ · ~~Céu e hora do dia~~ · ~~Modo caminhar~~ · ~~Exportação com colisões~~
-5. Pintura de caminhos no terreno, vegetação espalhada (pincel de árvores), pintura de textura por face
+5. ~~Pintura do solo~~ · ~~Espalhar vegetação~~ · pintura de textura por face, cômodos automáticos (planta → casa)
 6. App desktop (Tauri), MCP remoto, contas e planos

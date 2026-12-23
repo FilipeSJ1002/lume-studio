@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import { type Shape, type Opening, outline, openingPlacement, isWall, toWorld } from '../core/scene';
-import { gridPoint } from '../core/terrain';
+import { gridPoint, PAINT_LAYERS, vertexPaint } from '../core/terrain';
 import { type Vec2, v, offsetPolyline, offsetClosed, signedArea, clipHalfPlane, centroid } from '../core/geometry';
 
 const toShape = (pts: Vec2[]) => new THREE.Shape(pts.map(p => new THREE.Vector2(p.x, -p.y)));
@@ -102,8 +102,15 @@ function roundSolid(s: Shape, h: number) {
 function terrainGeometry(s: Shape) {
   const t = s.terrain!, base = Math.max(0.01, s.height), W = t.nx + 1;
   const wp = (i: number, j: number) => toWorld(s, gridPoint(t, i, j)), hy = (i: number, j: number) => base + t.h[j * W + i];
-  const pos: number[] = [], uv: number[] = [], index: number[] = [];
-  for (let j = 0; j <= t.ny; j++) for (let i = 0; i <= t.nx; i++) { const p = wp(i, j); pos.push(p.x, hy(i, j), p.y); uv.push(p.x, p.y); }
+  const pos: number[] = [], uv: number[] = [], vcol: number[] = [], index: number[] = [];
+  // cor por vértice: a textura do terreno é neutra e a cor vem daqui (base misturada com a pintura)
+  const lin = (hex: string) => new THREE.Color(hex), base3 = lin(s.color), layers = PAINT_LAYERS.map(l => (l.color ? lin(l.color) : base3));
+  const K = 1.3, tmp = new THREE.Color();
+  for (let j = 0; j <= t.ny; j++) for (let i = 0; i <= t.nx; i++) {
+    const p = wp(i, j); pos.push(p.x, hy(i, j), p.y); uv.push(p.x, p.y);
+    const { layer, w } = vertexPaint(t, j * W + i);
+    tmp.copy(base3).lerp(layers[layer] ?? base3, w); vcol.push(tmp.r * K, tmp.g * K, tmp.b * K);
+  }
   for (let j = 0; j < t.ny; j++) for (let i = 0; i < t.nx; i++) {
     const a = j * W + i, b = a + 1, c = a + W, d = c + 1;
     index.push(a, c, b, b, c, d);
@@ -111,6 +118,7 @@ function terrainGeometry(s: Shape) {
   const top = new THREE.BufferGeometry();
   top.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   top.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  top.setAttribute('color', new THREE.Float32BufferAttribute(vcol, 3));
   top.setIndex(index);
   // garante topo virado para cima mesmo se a forma foi espelhada
   top.computeVertexNormals();
@@ -138,11 +146,14 @@ function terrainGeometry(s: Shape) {
   sides.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
   sides.setAttribute('uv', new THREE.Float32BufferAttribute(su, 2));
   sides.computeVertexNormals();
+  const soil = new THREE.Color('#5c4632'), soilCol = (n: number) => new THREE.Float32BufferAttribute(Array.from({ length: n }, () => [soil.r * K, soil.g * K, soil.b * K]).flat(), 3);
+  sides.setAttribute('color', soilCol(sp.length / 3));
   const bottom = new THREE.BufferGeometry(), [a, b, c, d] = [wp(0, 0), wp(t.nx, 0), wp(t.nx, t.ny), wp(0, t.ny)];
   const bp = [a, b, c, a, c, d].flatMap(p => [p.x, 0, p.y]);
   bottom.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3));
   bottom.setAttribute('uv', new THREE.Float32BufferAttribute([a, b, c, a, c, d].flatMap(p => [p.x, p.y]), 2));
   bottom.computeVertexNormals();
+  bottom.setAttribute('color', soilCol(6));
   if ((bottom.getAttribute('normal') as THREE.BufferAttribute).getY(0) > 0) { const arr = bottom.getAttribute('position').array as Float32Array; const tmp = arr.slice(3, 6); arr.set(arr.slice(6, 9), 3); arr.set(tmp, 6); const t2 = arr.slice(12, 15); arr.set(arr.slice(15, 18), 12); arr.set(t2, 15); bottom.computeVertexNormals(); }
   return mergeGeometries([top.toNonIndexed(), sides, bottom], false)!;
 }
