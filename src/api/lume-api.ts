@@ -6,9 +6,10 @@ import type { Store } from '../core/store';
 import type { Command } from '../core/commands';
 import type { Viewport3D } from '../view3d/viewport';
 import { parseProject, summarize } from '../core/project';
+import { PREFABS } from '../core/prefabs';
 
 export const API_SPEC = {
-  name: 'Lume Studio', version: '0.4',
+  name: 'Lume Studio', version: '0.5',
   units: 'metros. Plano: x para a direita, y para baixo (vista de cima). Altura 3D = height, base = elevation.',
   entry: 'window.Lume.run([...comandos])  — atômico: se um comando falhar, nada muda.',
   commands: {
@@ -34,6 +35,11 @@ export const API_SPEC = {
     addOpening: { wall: 'id da parede', kind: "'door' | 'window'", at: '[x,y] ponto na parede (é projetado sobre ela)', width: 'm (porta 0.9, janela 1.2)', height: 'm (porta 2.1, janela 1.1)', sill: 'altura do peitoril (janela 1.0, porta 0)' },
     updateOpening: { id: 'string', kind: "'door' | 'window'", at: '[x,y]', width: 'number', height: 'number', sill: 'number' },
     removeOpening: { id: 'string' },
+    place: { prefab: 'id de uma peça pronta (veja prefabs)', at: '[x,y] onde colocar', rotation: 'graus (opcional)', scale: 'fator (opcional)', onTop: 'bool (padrão true: assenta sobre o piso embaixo)', group: 'bool (padrão true)', level: 'andar (opcional)' },
+    group: { ids: '[id, ...] (2 ou mais): passam a ser selecionadas e movidas juntas' },
+    ungroup: { ids: '[id, ...]: desfaz os grupos dessas formas' },
+    array: { ids: '[id, ...]', count: 'total de itens incluindo o original (2..200)', dx: 'passo em x (m)', dy: 'passo em y (m)', rotate: 'graus por cópia, girando em volta do centro do conjunto' },
+    mirror: { ids: '[id, ...]', axis: "'x' (esquerda↔direita) | 'y' (frente↔trás)", about: 'coordenada do eixo (padrão: centro do conjunto)' },
     clear: {},
   },
   style: {
@@ -41,15 +47,22 @@ export const API_SPEC = {
     elevation: 'base 3D (m), relativa ao andar', rotation: 'graus', scale: 'fator', mode: "'solid' (bloco) | 'walls' (só paredes do contorno)",
     level: 'id do andar (padrão: andar ativo)', material: "'flat' | 'concrete' | 'brick' | 'stone' | 'wood' | 'tiles' | 'metal' | 'ground'",
     variation: 'variação de pigmento 0..1', wear: 'desgaste/sujeira 0..1',
-    profile: "forma 3D de um bloco: 'flat' | 'stairs' (escada) | 'ramp' (rampa) | 'roof' (telhado de duas águas)",
+    profile: "forma 3D. Polígonos: 'flat' | 'stairs' (escada) | 'ramp' (rampa) | 'roof' (telhado de duas águas) | 'cone' (pirâmide). Círculos: 'flat' | 'cone' | 'dome' (cúpula) | 'sphere' (esfera/elipsoide com a altura)",
     steps: 'número de degraus da escada (2..100)', dir: 'direção da subida/cumeeira: 0 | 90 | 180 | 270 graus',
   },
+  prefabs: Object.fromEntries(PREFABS.map(p => [p.id, `${p.name} (${p.category})`])),
+  notes: [
+    'Coordenadas de getScene são finais (já com rotação e escala). Em add, rotation/scale giram/escalam os pontos dados em volta do centro deles.',
+    'run() devolve um id por comando; Lume.created() lista todas as formas criadas pelo último run (no MCP: "Formas criadas").',
+  ],
   example: [
     { cmd: 'rect', x: 0, y: 0, w: 10, h: 8, height: 0.2, material: 'tiles', color: '#d9d6cf', name: 'piso' },
     { cmd: 'wall', points: [[0, 0], [10, 0], [10, 8], [0, 8]], closed: true, height: 3, thickness: 0.2, material: 'brick', color: '#a5532f', variation: 0.6, wear: 0.3, name: 'paredes',
       openings: [{ kind: 'door', at: [5, 8] }, { kind: 'window', at: [0, 4] }] },
     { cmd: 'add', shape: 'circle', center: [5, 4], radius: 0.4, height: 3, color: '#c9a27e', name: 'coluna' },
     { cmd: 'rect', x: 7, y: 5, w: 1, h: 3, height: 3, profile: 'stairs', steps: 16, dir: 270, material: 'wood', name: 'escada' },
+    { cmd: 'place', prefab: 'tree', at: [-3, 2] },
+    { cmd: 'place', prefab: 'fence', at: [5, 11] },
   ],
 };
 
@@ -58,6 +71,10 @@ export function createApi(store: Store, view3d: Viewport3D) {
   const api = {
     help: () => API_SPEC,
     run,
+    /** Ids de todas as formas criadas pelo último run (peças, cópias, desenhos). */
+    created: () => [...store.lastCreated],
+    /** Catálogo de peças prontas para o comando place. */
+    prefabs: () => PREFABS.map(p => ({ id: p.id, name: p.name, category: p.category })),
     getScene: () => store.toJSON(),
     /** Substitui a cena por um JSON no formato de getScene(). */
     loadScene(json: unknown) { store.loadScene(parseProject(json)); },

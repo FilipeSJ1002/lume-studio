@@ -24,5 +24,12 @@ export const icons = {
   door: I('<path d="M4 21h16M6 21V4h9v17"/><path d="M15 4l4 2v15"/><circle cx="12.5" cy="12.5" r=".6"/>'),
   window: I('<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M12 4v16M4 12h16"/>'),
   rotateDir: I('<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v4h-4"/>'),
+  library: I('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7M14 17.5h7"/>'),
+  group: I('<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 2"/><rect x="7" y="7" width="5" height="5"/><rect x="12" y="12" width="5" height="5"/>'),
+  ungroup: I('<rect x="4" y="4" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/>'),
+  mirrorX: I('<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M9 7 4 12l5 5zM15 7l5 5-5 5z"/>'),
+  mirrorY: I('<path d="M3 12h18" stroke-dasharray="2 2"/><path d="M7 9l5-5 5 5zM7 15l5 5 5-5z"/>'),
+  repeat: I('<rect x="3" y="9" width="5" height="6"/><rect x="10" y="9" width="5" height="6" opacity=".6"/><rect x="17" y="9" width="4" height="6" opacity=".35"/>'),
+  save: I('<path d="M5 3h11l3 3v15H5z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/>'),
   open: I('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
 };

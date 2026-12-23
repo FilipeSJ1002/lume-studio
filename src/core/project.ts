@@ -1,5 +1,5 @@
 /** Leitura de arquivos de projeto: formato interno (sem perdas) e formato de troca (getScene). */
-import { type Scene, normalizeScene, emptyScene, bounds, levelOf } from './scene';
+import { type Scene, normalizeScene, emptyScene, bounds, levelOf, toWorld, toLocal } from './scene';
 import type { Command } from './commands';
 import { Store } from './store';
 
@@ -11,7 +11,20 @@ export function parseProject(json: unknown): Scene {
     // formato de troca: recria as formas com comandos (valida tudo)
     const st = new Store();
     st.scene = { ...emptyScene(), levels: Array.isArray(o.levels) && o.levels.length ? (o.levels as Scene['levels']) : emptyScene().levels };
-    st.exec((o.shapes as Record<string, unknown>[]).map(s => { const { id: _id, ...rest } = s; return { ...rest, cmd: 'add' } as unknown as Command; }));
+    // pontos do formato de troca já estão no mundo (com rotação e escala aplicadas):
+    // cria sem transformação e depois devolve rotação/escala, mantendo o desenho no lugar
+    const src = o.shapes as Record<string, unknown>[];
+    st.exec(src.map(s => { const { id: _id, ...rest } = s; return { ...rest, cmd: 'add', ...(rest.shape === 'poly' ? { rotation: 0, scale: 1 } : {}) } as unknown as Command; }));
+    st.scene.shapes.forEach((sh, i) => {
+      if (typeof src[i].group === 'string') sh.group = src[i].group as string;
+      if (sh.kind !== 'poly') return;
+      const rot = Number(src[i].rotation) || 0, sc = Number(src[i].scale) || 1;
+      if (rot === 0 && sc === 1) return;
+      const w = sh.points.map(p => toWorld(sh, p)), c = sh.ctrl.map(p => (p ? toWorld(sh, p) : null)), op = sh.openings.map(x => toWorld(sh, x.at));
+      sh.rotation = rot; sh.scale = sc;
+      sh.points = w.map(p => toLocal(sh, p)); sh.ctrl = c.map(p => (p ? toLocal(sh, p) : null));
+      sh.openings.forEach((x, k) => (x.at = toLocal(sh, op[k])));
+    });
     return st.scene;
   }
   if (Array.isArray(o.shapes)) return normalizeScene(o as unknown as Scene); // cena interna crua

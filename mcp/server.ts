@@ -40,14 +40,16 @@ server.registerTool('lume_guide', {
 
 server.registerTool('lume_run', {
   title: 'Executar comandos',
-  description: 'Executa uma lista de comandos do Lume Studio (ex.: rect, wall, add, update, connect, addLevel). ' +
+  description: 'Executa uma lista de comandos do Lume Studio (ex.: rect, wall, add, update, place, array, addLevel). ' +
+    'Use place com prefab (árvore, casa, cerca, rua...) para montar mapas rápido; a lista de peças está em lume_guide. ' +
     'Atômico: se um falhar, nada muda. Retorna os ids criados/afetados, na mesma ordem.',
   inputSchema: { commands: z.array(z.record(z.string(), z.any())).min(1).describe('Lista de comandos, cada um com o campo "cmd". Veja lume_guide.') },
 }, async ({ commands }) => {
   try {
     const ids = store.exec(commands as unknown as Command[]);
     save();
-    return text(`OK: ${commands.length} comando(s). Ids: ${JSON.stringify(ids)}\n\n${summarize(store.scene).split('\n').slice(0, 3).join('\n')}`);
+    const made = store.lastCreated.length ? `\nFormas criadas: ${JSON.stringify(store.lastCreated)}` : '';
+    return text(`OK: ${commands.length} comando(s). Ids: ${JSON.stringify(ids)}${made}\n\n${summarize(store.scene).split('\n').slice(0, 3).join('\n')}`);
   } catch (e) { return fail(e); }
 });
 

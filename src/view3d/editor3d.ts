@@ -98,6 +98,8 @@ export class Editor3D {
     return hit ? v(hit.x, hit.z) : null;
   }
   private snap = (p: Vec2) => (this.store.settings.snap ? snapTo(p, this.store.settings.gridStep) : p);
+  /** Ponto do chão do andar ativo sob o mouse (para soltar peças). */
+  dropPoint(e: MouseEvent): Vec2 | null { const p = this.planePoint(e, this.store.level.elevation); return p && this.snap(p); }
   private toScreen(p: THREE.Vector3): Vec2 {
     const q = p.clone().project(this.vp.camera), r = this.canvas.getBoundingClientRect();
     return v((q.x + 1) / 2 * r.width, (1 - q.y) / 2 * r.height);

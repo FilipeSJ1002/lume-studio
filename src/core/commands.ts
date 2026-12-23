@@ -2,8 +2,9 @@
  * Sistema de comandos: a única forma de alterar a cena.
  * A interface, a API para IA e (futuramente) a colaboração usam os mesmos comandos.
  */
-import { type Vec2, v, add } from './geometry';
-import { type Scene, type Shape, type MaterialKind, type Profile, type Opening, type OpeningKind, MATERIALS, PROFILES, OPENING_DEFAULTS, isWall, findOpening, openingPlacement, createShape, toLocal, toWorld, worldPoints, clone } from './scene';
+import { type Vec2, v, add, pointInPoly } from './geometry';
+import { type Scene, type Shape, type MaterialKind, type Profile, type Opening, type OpeningKind, MATERIALS, PROFILES, OPENING_DEFAULTS, isWall, findOpening, openingPlacement, createShape, toLocal, toWorld, worldPoints, clone, normalizeScene, bounds, outline } from './scene';
+import { findPrefab, PREFABS } from './prefabs';
 import { recognize, type RecognizeOptions } from './recognize';
 
 export type XY = [number, number] | Vec2;
@@ -38,6 +39,11 @@ export type Command =
   | { cmd: 'addLevel'; name?: string; elevation?: number }
   | { cmd: 'updateLevel'; id: string; name?: string; elevation?: number; visible?: boolean; locked?: boolean }
   | { cmd: 'removeLevel'; id: string }
+  | { cmd: 'group'; ids: string[] }
+  | { cmd: 'ungroup'; ids: string[] }
+  | { cmd: 'place'; prefab?: string; shapes?: Shape[]; at?: XY; rotation?: number; scale?: number; group?: boolean | 'keep'; level?: string; onTop?: boolean }
+  | { cmd: 'array'; ids: string[]; count: number; dx?: number; dy?: number; rotate?: number }
+  | { cmd: 'mirror'; ids: string[]; axis: 'x' | 'y'; about?: number }
   | { cmd: 'remove'; id: string }
   | { cmd: 'clear' };
 
@@ -62,7 +68,11 @@ function validateStyle(s: StyleProps, scene?: Scene) {
     if (s[k] !== undefined && !(s[k]! > 0)) throw new Error(`${k} deve ser > 0`);
 }
 
-export interface ExecContext { recognize: Partial<RecognizeOptions>; /** Andar ativo: onde formas novas são criadas. */ level?: string }
+export interface ExecContext {
+  recognize: Partial<RecognizeOptions>;
+  /** Andar ativo: onde formas novas são criadas. */ level?: string;
+  /** Recebe os ids de todas as formas criadas (inclusive peças e cópias). */ created?: string[];
+}
 
 /** Aplica um comando na cena (muta). Retorna o id afetado. */
 export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: {} }): string | null {
@@ -76,7 +86,7 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
     if (s.kind !== 'poly') throw new Error('comando só vale para linhas/polígonos');
     return s;
   };
-  const push = (s: Shape) => { scene.shapes.push(s); return s.id; };
+  const push = (s: Shape) => { scene.shapes.push(s); ctx.created?.push(s.id); return s.id; };
   /** Estilo de uma forma nova: vai para o andar ativo se nenhum for indicado. */
   const newStyle = (o: StyleProps) => {
     const st = pickStyle(o);
@@ -220,6 +230,97 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       scene.shapes = scene.shapes.filter(s => s.level !== c.id);
       return c.id;
     }
+    case 'group': {
+      const list = uniq(c.ids).map(find);
+      if (list.length < 2) throw new Error('agrupe pelo menos 2 formas');
+      const g = newId('g'); list.forEach(s => (s.group = g)); return g;
+    }
+    case 'ungroup': {
+      const gs = new Set(uniq(c.ids).map(id => find(id).group).filter(Boolean));
+      scene.shapes.forEach(s => { if (gs.has(s.group)) s.group = ''; });
+      return c.ids[0] ?? null;
+    }
+    case 'place': {
+      const level = c.level ?? ctx.level;
+      if (level !== undefined && !scene.levels.some(l => l.id === level)) throw new Error('andar não encontrado: ' + level);
+      const sub: ExecContext = { ...ctx, level, created: [] }, made: Shape[] = [];
+      if (c.prefab !== undefined) {
+        const def = findPrefab(c.prefab);
+        if (!def) throw new Error(`peça desconhecida: ${c.prefab} (use ${PREFABS.map(p => p.id).join(', ')})`);
+        for (const pc of def.commands) apply(scene, pc, sub);
+        made.push(...sub.created!.map(find));
+      } else if (Array.isArray(c.shapes) && c.shapes.length) {
+        const regroup = new Map<string, string>();
+        for (const raw of normalizeScene({ shapes: clone(c.shapes), levels: scene.levels }).shapes) {
+          const og = raw.group;
+          raw.id = newId('s'); raw.group = c.group === 'keep' && og ? (regroup.get(og) ?? regroup.set(og, newId('g')).get(og)!) : '';
+          raw.level = level ?? scene.levels[0].id;
+          raw.openings.forEach(o => (o.id = newId('o')));
+          validateStyle(pickStyle(raw as StyleProps), scene);
+          scene.shapes.push(raw); made.push(raw);
+        }
+      } else throw new Error('place precisa de prefab (nome da peça) ou shapes');
+      const at = c.at ? P(c.at) : v(0, 0), rot = c.rotation ?? 0, k = c.scale ?? 1;
+      if (!(k > 0)) throw new Error('scale deve ser > 0');
+      const a = (rot * Math.PI) / 180, cs = Math.cos(a), sn = Math.sin(a);
+      for (const s of made) {
+        const x = s.x * k, y = s.y * k;
+        s.x = at.x + x * cs - y * sn; s.y = at.y + x * sn + y * cs;
+        s.rotation = s.rotation + rot; s.scale *= k;
+        s.height *= k; s.elevation *= k; s.thickness *= k;
+        s.openings.forEach(o => { o.width *= k; o.height *= k; o.sill *= k; });
+        ctx.created?.push(s.id);
+      }
+      // assenta a peça sobre o piso que estiver embaixo (terreno, laje, plataforma)
+      if (c.onTop !== false && c.at) {
+        const mine = new Set(made.map(s => s.id)), lv = made[0]?.level;
+        const top = Math.max(0, ...scene.shapes
+          .filter(s => !mine.has(s.id) && s.level === lv && s.closed && s.mode === 'solid' && s.profile === 'flat' && pointInPoly(at, outline(s, 12)))
+          .map(s => s.elevation + s.height));
+        if (top > 0) made.forEach(s => (s.elevation += top));
+      }
+      if (c.group !== false && c.group !== 'keep' && made.length > 1) { const g = newId('g'); made.forEach(s => (s.group = g)); }
+      return made[0]?.id ?? null;
+    }
+    case 'array': {
+      const src = uniq(c.ids).map(find);
+      if (!src.length) throw new Error('array precisa de ids');
+      if (!(Number.isInteger(c.count) && c.count >= 2 && c.count <= 200)) throw new Error('count deve ser inteiro entre 2 e 200');
+      const dx = c.dx ?? 0, dy = c.dy ?? 0, rot = c.rotate ?? 0;
+      if (!dx && !dy && !rot) throw new Error('indique dx, dy ou rotate');
+      const b = bounds(src)!, cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
+      let last: string | null = null;
+      for (let i = 1; i < c.count; i++) {
+        const g = src.length > 1 ? newId('g') : '';
+        const a = (rot * i * Math.PI) / 180, cs = Math.cos(a), sn = Math.sin(a);
+        for (const s0 of src) {
+          const s = clone(s0); s.id = newId('s'); s.group = g; s.openings.forEach(o => (o.id = newId('o')));
+          // gira em volta do centro do conjunto e desloca
+          const px = s.x - cx, py = s.y - cy;
+          s.x = cx + px * cs - py * sn + dx * i; s.y = cy + px * sn + py * cs + dy * i; s.rotation += rot * i;
+          last = push(s);
+        }
+      }
+      return last;
+    }
+    case 'mirror': {
+      const list = uniq(c.ids).map(find);
+      if (!list.length) throw new Error('mirror precisa de ids');
+      if (c.axis !== 'x' && c.axis !== 'y') throw new Error("axis deve ser 'x' (espelha esquerda↔direita) ou 'y' (frente↔trás)");
+      const b = bounds(list)!, about = c.about ?? (c.axis === 'x' ? (b.minX + b.maxX) / 2 : (b.minY + b.maxY) / 2);
+      const fx = c.axis === 'x';
+      const flip = (p: { x: number; y: number }) => (fx ? v(-p.x, p.y) : v(p.x, -p.y));
+      for (const s of list) {
+        // espelhar depois de girar = girar ao contrário depois de espelhar (no local)
+        if (fx) s.x = 2 * about - s.x; else s.y = 2 * about - s.y;
+        s.rotation = -s.rotation;
+        s.dir = (((fx ? 180 - s.dir : -s.dir) % 360) + 360) % 360;
+        s.points = s.points.map(flip);
+        s.ctrl = s.ctrl.map(p => (p ? flip(p) : null));
+        s.openings.forEach(o => (o.at = flip(o.at)));
+      }
+      return list[0].id;
+    }
     case 'remove': find(c.id); scene.shapes = scene.shapes.filter(s => s.id !== c.id); return c.id;
     case 'clear': scene.shapes = []; return null;
     default: throw new Error('comando desconhecido: ' + (c as { cmd: string }).cmd);
@@ -263,6 +364,7 @@ function validateOpening(o: Opening) {
   if (!(o.height > 0.1 && o.height < 20)) throw new Error('altura da abertura deve estar entre 0,1 e 20 m');
   if (!(o.sill >= 0)) throw new Error('peitoril (sill) não pode ser negativo');
 }
+const uniq = (ids: string[]) => { if (!Array.isArray(ids)) throw new Error('ids deve ser uma lista'); return [...new Set(ids)]; };
 function checkIndex(s: Shape, i: number) {
   if (!Number.isInteger(i) || i < 0 || i >= s.points.length) throw new Error(`índice de ponto inválido: ${i}`);
 }
@@ -270,7 +372,7 @@ function checkIndex(s: Shape, i: number) {
 // ---------- formato de troca (JSON estável, em coordenadas do mundo) ----------
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 export function exportShape(s: Shape) {
-  const base = { id: s.id, name: s.name, level: s.level, profile: s.profile, steps: s.steps, dir: s.dir, mode: s.mode, material: s.material, variation: s.variation, wear: s.wear, color: s.color, thickness: s.thickness, height: s.height, elevation: s.elevation, rotation: s.rotation, scale: s.scale };
+  const base = { id: s.id, name: s.name, level: s.level, ...(s.group ? { group: s.group } : {}), profile: s.profile, steps: s.steps, dir: s.dir, mode: s.mode, material: s.material, variation: s.variation, wear: s.wear, color: s.color, thickness: s.thickness, height: s.height, elevation: s.elevation, rotation: s.rotation, scale: s.scale };
   if (s.kind === 'circle') return { ...base, shape: 'circle' as const, center: [r3(s.x), r3(s.y)], radius: s.radius };
   const curves = s.ctrl.map((c, i) => (c ? [i, [r3(toWorld(s, c).x), r3(toWorld(s, c).y)]] : null)).filter(Boolean);
   return {

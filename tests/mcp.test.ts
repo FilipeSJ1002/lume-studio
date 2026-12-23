@@ -30,6 +30,10 @@ describe('servidor MCP', () => {
     expect((ok as R).isError).toBeFalsy();
     expect(textOf(ok)).toContain('3 comando(s)');
 
+    const pf = textOf(await client.callTool({ name: 'lume_run', arguments: { commands: [{ cmd: 'place', prefab: 'tree', at: [20, 20] }] } }));
+    expect(pf).toContain('Formas criadas');
+    await client.callTool({ name: 'lume_undo', arguments: {} });
+    expect(textOf(await client.callTool({ name: 'lume_guide', arguments: {} }))).toContain('pine');
     const bad = await client.callTool({ name: 'lume_run', arguments: { commands: [{ cmd: 'rect', x: 0, y: 0, w: 1, h: 1, material: 'lava' }] } });
     expect((bad as R).isError).toBe(true);
     expect(textOf(bad)).toMatch(/material inválido/);

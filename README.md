@@ -23,6 +23,9 @@ npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 - **Vistas**: 2D, Dividido e 3D (teclas 1, 2 e 3).
 - **Portas e janelas**: ferramentas P e J; clique numa parede (2D ou 3D) e a parede ganha o vão, com folha de porta, vidro e moldura. Arraste para reposicionar.
 - **Escadas, rampas e telhados**: qualquer bloco vira escada, rampa ou telhado de duas águas no painel "Forma 3D"; "Até o andar de cima" ajusta a altura sozinho.
+- **Biblioteca de peças** (tecla B): árvores, pinheiros, arbustos, pedras, móveis, casinha, torre, poço, cerca, poste, rua e carro. Clique ou arraste para o 2D/3D; a peça assenta sozinha sobre o piso embaixo. Salve qualquer seleção como peça sua.
+- **Organizar**: agrupar (Ctrl+G), copiar/recortar/colar (Ctrl+C/X/V), espelhar e repetir em série (cercas, colunas, muros).
+- **Formas redondas**: cone, cúpula e esfera para círculos; pirâmide para polígonos.
 - **Andares**: vários níveis com altura de piso, ocultar/travar, mover seleção entre andares (PageUp/PageDown).
 - **Materiais procedurais**: concreto, tijolo, pedra, madeira, cerâmica, metal e terreno, com variação de pigmento por peça e desgaste/sujeira. Texturas sem emenda, em escala real.
 - **Projetos**: salvar/abrir (`.lume.json`), arrastar arquivo para a janela.
@@ -55,6 +58,8 @@ o que dá desfazer/refazer, validação e lotes atômicos de graça, e prepara o
 | Ctrl+Z / Ctrl+Shift+Z | Desfazer / Refazer | Ctrl+D | Duplicar |
 | Del | Apagar seleção (ou pontos) | Shift (arrastando ponto) | Trava em 45° |
 | Ctrl+clique | Somar/tirar da seleção | Ctrl+A | Selecionar tudo |
+| B | Biblioteca de peças | Ctrl+G / Ctrl+Shift+G | Agrupar / Desagrupar |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copiar / Recortar / Colar | | |
 | Arrastar no vazio | Caixa de seleção | Alt (arrastando ponto) | Sem ímã |
 | 3D: botão direito | Girar câmera | 3D: Shift+direito | Mover câmera |
 
@@ -62,5 +67,5 @@ o que dá desfazer/refazer, validação e lotes atômicos de graça, e prepara o
 1. ~~Desenho inteligente 2D~~ · ~~Edição de pontos~~ · ~~3D e exportação~~ · ~~Seleção múltipla e conexões~~ · ~~Edição no 3D~~
 2. ~~Andares~~ · ~~Materiais procedurais~~ · ~~Servidor MCP~~
 3. ~~Portas e janelas~~ · ~~Escadas, rampas e telhados~~
-4. Biblioteca de peças reutilizáveis (prefabs) e pintura de textura por face
+4. ~~Biblioteca de peças~~ · ~~Grupos, copiar/colar, espelhar, repetir~~ · pintura de textura por face, terreno com relevo
 5. App desktop (Tauri), MCP remoto, contas e planos

@@ -1,6 +1,6 @@
 {
   "name": "lume-studio",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "Forma: modelagem 3D simples por esboço, para humanos e IAs.",

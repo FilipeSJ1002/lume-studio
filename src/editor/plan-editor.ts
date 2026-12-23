@@ -1,5 +1,5 @@
 /** Editor 2D (vista de planta): desenhar, selecionar e editar pontos. Só lê o Store e envia comandos. */
-import { type Vec2, v, add, sub, mul, dist, segDist, pointInPoly, quad, snapTo, lerp } from '../core/geometry';
+import { type Vec2, v, add, sub, mul, dist, segDist, pointInPoly, quad, snapTo, lerp, centroid } from '../core/geometry';
 import type { Store, PointRef } from '../core/store';
 import { textureFor } from '../view3d/materials';
 import { PointsDrag, ShapesDrag, marqueeSelect, nearestVertex } from './selection-ops';
@@ -50,6 +50,10 @@ export class PlanEditor {
   toScreen = (p: Vec2) => v((p.x - this.view.x) * this.view.z + this.W / 2, (p.y - this.view.y) * this.view.z + this.H / 2);
   toWorld = (sx: number, sy: number) => v((sx - this.W / 2) / this.view.z + this.view.x, (sy - this.H / 2) / this.view.z + this.view.y);
   private evWorld(e: MouseEvent) { const r = this.canvas.getBoundingClientRect(); return this.toWorld(e.clientX - r.left, e.clientY - r.top); }
+  /** Ponto da planta sob o mouse (para soltar peças). */
+  dropPoint(e: MouseEvent) { return this.snap(this.evWorld(e)); }
+  /** Centro da área visível. */
+  get center() { return this.snap(v(this.view.x, this.view.y)); }
   private snap = (p: Vec2) => (this.store.settings.snap ? snapTo(p, this.store.settings.gridStep) : p);
 
   resize() {
@@ -75,7 +79,9 @@ export class PlanEditor {
     for (let i = 0; i < (s.closed ? n : n - 1); i++) if (segDist(p, w[i], w[(i + 1) % n]) < tol) return true;
     return s.closed && pointInPoly(p, w);
   }
-  private shapeAt(p: Vec2) { return [...this.store.scene.shapes].reverse().find(s => this.store.editable2D(s) && this.hit(s, p)) ?? null; }
+  /** Ordem de desenho: o que é mais alto aparece por cima (copa sobre o tronco, tampo sobre as pernas). */
+  private get ordered() { return [...this.store.scene.shapes].sort((a, b) => a.elevation + a.height - (b.elevation + b.height)); }
+  private shapeAt(p: Vec2) { return this.ordered.reverse().find(s => this.store.editable2D(s) && this.hit(s, p)) ?? null; }
   private handles(s: Shape): Handle[] {
     if (s.kind === 'circle') return [{ kind: 'radius', i: 0, p: toWorld(s, v(s.radius, 0)) }];
     const out: Handle[] = worldPoints(s).map((p, i) => ({ kind: 'vert' as const, i, p }));
@@ -302,10 +308,11 @@ export class PlanEditor {
     // outros andares visíveis aparecem apagados (referência), o ativo por cima
     const sc = this.store.scene, act = this.store.activeLevel;
     ctx.globalAlpha = 0.22;
-    for (const s of sc.shapes) if (s.level !== act && levelOf(sc, s).visible) this.drawShape(s, false, false);
+    const ord = this.ordered;
+    for (const s of ord) if (s.level !== act && levelOf(sc, s).visible) this.drawShape(s, false, false);
     ctx.globalAlpha = 1;
     if (this.store.level.visible)
-      for (const s of sc.shapes) if (s.level === act) this.drawShape(s, this.store.isSelected(s.id), s.id === this.hover);
+      for (const s of ord) if (s.level === act) this.drawShape(s, this.store.isSelected(s.id), s.id === this.hover);
     const d = this.drag;
     if (d?.type === 'rect') this.drawGhost([d.a, v(d.b.x, d.a.y), d.b, v(d.a.x, d.b.y)], true, `${Math.abs(d.b.x - d.a.x).toFixed(2)} × ${Math.abs(d.b.y - d.a.y).toFixed(2)} m`);
     if (d?.type === 'circle') {
@@ -402,6 +409,8 @@ export class PlanEditor {
 
   /** Símbolo de escada (degraus + seta), rampa (seta) ou telhado (cumeeira) na planta. */
   private drawProfile(s: Shape) {
+    if (s.profile === 'cone' || s.profile === 'dome' || s.profile === 'sphere') return this.drawRound(s);
+    if (s.kind === 'circle') return;
     const { ctx } = this, pts = outline(s, 16), a = ((s.rotation + s.dir) * Math.PI) / 180, r = v(Math.cos(a), Math.sin(a)), n = v(-r.y, r.x);
     const us = pts.map(p => p.x * r.x + p.y * r.y), vs = pts.map(p => p.x * n.x + p.y * n.y);
     const u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), v1 = Math.max(...vs);
@@ -416,6 +425,19 @@ export class PlanEditor {
       ctx.lineWidth = 2; const p0 = at(u0 + (u1 - u0) * 0.12, vm), p1 = at(u1 - (u1 - u0) * 0.12, vm); line(p0, p1);
       const hd = 10, ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
       line(p1, v(p1.x - hd * Math.cos(ang - 0.5), p1.y - hd * Math.sin(ang - 0.5))); line(p1, v(p1.x - hd * Math.cos(ang + 0.5), p1.y - hd * Math.sin(ang + 0.5)));
+    }
+    ctx.restore();
+  }
+
+  /** Cone/pirâmide: linhas do contorno até o topo. Cúpula/esfera: anéis de nível. */
+  private drawRound(s: Shape) {
+    const { ctx } = this, pts = outline(s, 16), c = s.kind === 'circle' ? v(s.x, s.y) : centroid(pts), cs = this.toScreen(c);
+    ctx.save(); this.tracePath(s); ctx.clip(); ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 1;
+    if (s.profile === 'cone') {
+      const corners = s.kind === 'circle' ? pts.filter((_, i) => i % 6 === 0) : worldPoints(s);
+      for (const p of corners) { const q = this.toScreen(p); ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(cs.x, cs.y); ctx.stroke(); }
+    } else for (const k of [0.75, 0.5, 0.25]) {
+      ctx.beginPath(); pts.forEach((p, i) => { const q = this.toScreen(lerp(c, p, k)); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.stroke();
     }
     ctx.restore();
   }

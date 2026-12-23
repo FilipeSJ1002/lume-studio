@@ -51,6 +51,52 @@ function roof(pts: Vec2[], s: Shape, h: number) {
   return mergeGeometries(parts, false)!;
 }
 
+/** UV em metros: u ao redor (perímetro), v na altura. */
+function meterUV(g: THREE.BufferGeometry, su: number, sv: number) {
+  const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv);
+  return g;
+}
+
+/** Pirâmide: cada lado do contorno sobe até um ápice sobre o centro. */
+function pyramid(pts: Vec2[], h: number) {
+  const c = centroid(pts), pos: number[] = [], uv: number[] = [];
+  const tri = (a: THREE.Vector3, b: THREE.Vector3, d: THREE.Vector3, ua: number[], ub: number[], ud: number[]) => { pos.push(a.x, a.y, a.z, b.x, b.y, b.z, d.x, d.y, d.z); uv.push(...ua, ...ub, ...ud); };
+  const apex = new THREE.Vector3(c.x, h, c.y);
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    let a = new THREE.Vector3(p.x, 0, p.y), b = new THREE.Vector3(q.x, 0, q.y);
+    const nrm = new THREE.Vector3().crossVectors(b.clone().sub(a), apex.clone().sub(a));
+    const out = new THREE.Vector3((p.x + q.x) / 2 - c.x, 0, (p.y + q.y) / 2 - c.y);
+    if (nrm.dot(out) < 0) [a, b] = [b, a]; // normal para fora
+    const L = a.distanceTo(b), slant = Math.hypot(h, out.length());
+    tri(a, b, apex, [0, 0], [L, 0], [L / 2, slant]);
+  }
+  const base = THREE.ShapeUtils.triangulateShape(pts.map(p => new THREE.Vector2(p.x, p.y)), []);
+  for (const [i, j, k] of base) {
+    const A = new THREE.Vector3(pts[i].x, 0, pts[i].y), B = new THREE.Vector3(pts[j].x, 0, pts[j].y), C = new THREE.Vector3(pts[k].x, 0, pts[k].y);
+    const down = new THREE.Vector3().crossVectors(B.clone().sub(A), C.clone().sub(A)).y < 0;
+    if (down) tri(A, B, C, [A.x, A.z], [B.x, B.z], [C.x, C.z]); else tri(A, C, B, [A.x, A.z], [C.x, C.z], [B.x, B.z]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Círculo com perfil: cilindro, cone, cúpula ou esfera (achatada/esticada pela altura). */
+function roundSolid(s: Shape, h: number) {
+  const r = s.radius * s.scale;
+  let g: THREE.BufferGeometry;
+  if (s.profile === 'cone') { g = meterUV(new THREE.CylinderGeometry(0, r, h, 48), 2 * Math.PI * r, h); g.translate(0, h / 2, 0); }
+  else if (s.profile === 'dome') { g = meterUV(new THREE.SphereGeometry(r, 48, 16, 0, Math.PI * 2, 0, Math.PI / 2), 2 * Math.PI * r, (Math.PI * r) / 2); g.scale(1, h / r, 1); }
+  else if (s.profile === 'sphere') { g = meterUV(new THREE.SphereGeometry(r, 48, 24), 2 * Math.PI * r, Math.PI * r); g.scale(1, h / 2 / r, 1); g.translate(0, h / 2, 0); }
+  else { g = meterUV(new THREE.CylinderGeometry(r, r, h, 64), 2 * Math.PI * r, h); g.translate(0, h / 2, 0); }
+  g.translate(s.x, 0, s.y);
+  return g;
+}
+
 function baseGeometry(s: Shape): THREE.BufferGeometry {
   const h = Math.max(0.01, s.height);
   if (s.kind === 'circle') {
@@ -62,12 +108,7 @@ function baseGeometry(s: Shape): THREE.BufferGeometry {
       g.rotateX(-Math.PI / 2); g.translate(s.x, 0, s.y);
       return g;
     }
-    const r = s.radius * s.scale, g = new THREE.CylinderGeometry(r, r, h, 64);
-    // UV em metros (como nas extrusões), para a textura ter a escala certa
-    const uv = g.getAttribute('uv') as THREE.BufferAttribute;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2 * Math.PI * r, uv.getY(i) * h);
-    g.translate(s.x, h / 2, s.y);
-    return g;
+    return roundSolid(s, h);
   }
   const pts = outline(s, 24);
   if (s.closed && Math.abs(signedArea(pts)) > 1e-4) {
@@ -75,6 +116,7 @@ function baseGeometry(s: Shape): THREE.BufferGeometry {
       if (s.profile === 'stairs') return stairs(pts, s, h);
       if (s.profile === 'ramp') return ramp(pts, s, h);
       if (s.profile === 'roof') return roof(pts, s, h);
+      if (s.profile === 'cone') return pyramid(pts, h);
       return extrude(toShape(pts), h);
     }
     const outer = toShape(offsetClosed(pts, s.thickness / 2));

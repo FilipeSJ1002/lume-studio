@@ -35,12 +35,17 @@ então o que um humano faz com o mouse uma IA consegue fazer por texto, e vice-v
 | `addOpening` | `wall, kind ('door'\|'window'), at: [x,y], width, height, sill` | Porta ou janela numa parede (o ponto é projetado sobre ela e a parede ganha o furo) |
 | `updateOpening` | `id` + campos acima | Mover, redimensionar ou trocar porta ↔ janela |
 | `removeOpening` | `id` | Tirar a abertura |
+| `place` | `prefab, at, rotation?, scale?, onTop?` | Coloca uma peça pronta (lista em `Lume.prefabs()` / `lume_guide`), já agrupada e assentada no piso |
+| `group` / `ungroup` | `ids` | Formas agrupadas são selecionadas e movidas juntas |
+| `array` | `ids, count, dx?, dy?, rotate?` | Repete em série (cerca, colunas) ou em círculo (`rotate`) |
+| `mirror` | `ids, axis ('x'\|'y'), about?` | Espelha o conjunto |
 | `addLevel` / `updateLevel` / `removeLevel` | `name, elevation, visible, locked` | Andares |
 
 **Estilo** (em qualquer comando de criação, ou em `update`): `name`, `color` (`#rrggbb`), `thickness`,
 `height`, `elevation`, `rotation` (graus), `scale`, `mode` (`'solid'` = bloco, `'walls'` = só paredes do contorno),
 `level`, `material` (`flat, concrete, brick, stone, wood, tiles, metal, ground`), `variation` e `wear` (0..1),
-`profile` (`'flat'`, `'stairs'` escada, `'ramp'` rampa, `'roof'` telhado de duas águas), `steps` (degraus) e
+`profile` (polígonos: `'flat'`, `'stairs'` escada, `'ramp'` rampa, `'roof'` telhado de duas águas, `'cone'` pirâmide;
+círculos: `'flat'`, `'cone'`, `'dome'` cúpula, `'sphere'` esfera), `steps` (degraus) e
 `dir` (0/90/180/270: para onde a escada sobe ou a cumeeira corre).
 
 `wall` e `add` aceitam `openings: [{ kind, at, width?, height?, sill? }]` para já criar portas e janelas.
@@ -58,8 +63,19 @@ Padrões: porta 0,9 × 2,1 m; janela 1,2 × 1,1 m com peitoril de 1 m.
 ]
 ```
 
+## Peças prontas
+`tree, pine, bush, rock, table, chair, bed, bench, crate, barrel, house, tower, column, stairs, wallStone, well, fence, lamp, car, road`.
+```json
+[
+  { "cmd": "place", "prefab": "house", "at": [0, 0] },
+  { "cmd": "place", "prefab": "pine", "at": [-6, 2] },
+  { "cmd": "place", "prefab": "fence", "at": [0, 7], "rotation": 90 }
+]
+```
+`Lume.created()` devolve os ids de tudo o que o último `run` criou (no MCP aparece como "Formas criadas").
+
 ## Ler e exportar
-- `Lume.getScene()`: cena inteira em JSON, com coordenadas do mundo.
+- `Lume.getScene()`: cena inteira em JSON, com coordenadas do mundo (já com rotação e escala aplicadas).
 - `Lume.loadScene(json)`: carrega uma cena nesse mesmo formato.
 - `Lume.exportGLB()` e `Lume.exportOBJ()`: modelos para Unity, Godot e Unreal.
 - `Lume.snapshot3D()`: imagem PNG da vista 3D, para a IA conferir o resultado.

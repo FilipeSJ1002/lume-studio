@@ -19,6 +19,8 @@ export class Store {
   points: PointRef[] = [];
   /** Porta/janela selecionada (exclusiva: limpa as outras seleções). */
   openingSel: string | null = null;
+  /** Formas criadas pelo último exec (peças, cópias, desenhos). */
+  lastCreated: string[] = [];
   /** Andar onde se desenha agora. */
   activeLevel = 'L1';
   settings: Settings = { grid: true, snap: true, smart: true, gridStep: 0.5 };
@@ -49,9 +51,10 @@ export class Store {
     const list = Array.isArray(cmds) ? cmds : [cmds];
     const before = this.snapshot();
     const work = clone(this.scene);
-    const ctx = { recognize: this.recognizeOptions(), level: this.activeLevel };
+    const ctx = { recognize: this.recognizeOptions(), level: this.activeLevel, created: [] as string[] };
     const results = list.map(c => apply(work, c, ctx)); // lança erro antes de tocar no estado real
     this.scene = work;
+    this.lastCreated = [...new Set(ctx.created)].filter(id => work.shapes.some(s => s.id === id));
     if (this.gesture) this.gesture.changed = true;
     else { this.pushUndo(before); }
     this.fixActiveLevel();
@@ -81,8 +84,14 @@ export class Store {
   /** Na planta 2D só o andar ativo é editável. */
   editable2D(s: Shape) { return s.level === this.activeLevel && this.editable3D(s); }
 
+  /** Inclui as outras formas do mesmo grupo. */
+  withGroups(ids: string[]) {
+    const gs = new Set(ids.map(id => this.find(id)?.group).filter(Boolean));
+    if (!gs.size) return ids;
+    return [...new Set([...ids, ...this.scene.shapes.filter(s => gs.has(s.group)).map(s => s.id)])];
+  }
   select(ids: string | string[] | null, points: PointRef[] = []) {
-    const list = ids === null ? [] : Array.isArray(ids) ? [...new Set(ids)] : [ids];
+    const list = this.withGroups(ids === null ? [] : Array.isArray(ids) ? [...new Set(ids)] : [ids]);
     for (const p of points) if (!list.includes(p.id)) list.push(p.id);
     const same = !this.openingSel && JSON.stringify([list, points]) === JSON.stringify([this.selection, this.points]);
     this.selection = list; this.points = points.map(p => ({ ...p })); this.openingSel = null;
@@ -95,7 +104,11 @@ export class Store {
   get selectedOpening() { return this.openingSel ? findOpening(this.scene, this.openingSel) : null; }
   /** Ctrl+clique numa forma. */
   toggle(id: string) {
-    if (this.isSelected(id)) this.select(this.selection.filter(x => x !== id), this.points.filter(p => p.id !== id));
+    if (this.isSelected(id)) {
+      const out = new Set(this.withGroups([id]));
+      this.selection = this.selection.filter(x => !out.has(x)); // tira o grupo inteiro
+      this.points = this.points.filter(p => !out.has(p.id)); this.emit('selection');
+    }
     else this.select([...this.selection, id], this.points);
   }
   /** Ctrl+clique num ponto. */

@@ -53,10 +53,16 @@ export interface Shape {
   steps: number;
   /** Direção da subida/cumeeira em graus (0, 90, 180, 270), somada à rotação. */
   dir: number;
+  /** Grupo: formas com o mesmo id de grupo são selecionadas e movidas juntas ('' = sem grupo). */
+  group: string;
 }
 
-export type Profile = 'flat' | 'stairs' | 'ramp' | 'roof';
-export const PROFILES: readonly Profile[] = ['flat', 'stairs', 'ramp', 'roof'];
+export type Profile = 'flat' | 'stairs' | 'ramp' | 'roof' | 'cone' | 'dome' | 'sphere';
+export const PROFILES: readonly Profile[] = ['flat', 'stairs', 'ramp', 'roof', 'cone', 'dome', 'sphere'];
+/** Perfis que fazem sentido para cada tipo de forma (os outros viram bloco). */
+export const PROFILES_POLY: readonly Profile[] = ['flat', 'stairs', 'ramp', 'roof', 'cone'];
+export const PROFILES_CIRCLE: readonly Profile[] = ['flat', 'cone', 'dome', 'sphere'];
+export const profilesFor = (s: { kind: ShapeKind }) => (s.kind === 'circle' ? PROFILES_CIRCLE : PROFILES_POLY);
 export type OpeningKind = 'door' | 'window';
 /** Abertura numa parede. `at` fica em coordenadas locais da forma (anda junto com ela). */
 export interface Opening { id: string; kind: OpeningKind; at: Vec2; width: number; height: number; sill: number }
@@ -81,7 +87,7 @@ export function normalizeScene(raw: Partial<Scene>): Scene {
     material: s.material ?? 'flat',
     variation: s.variation ?? 0.35,
     wear: s.wear ?? 0,
-    openings: s.openings ?? [], profile: s.profile ?? 'flat', steps: s.steps ?? 12, dir: s.dir ?? 0,
+    openings: s.openings ?? [], profile: s.profile ?? 'flat', steps: s.steps ?? 12, dir: s.dir ?? 0, group: s.group ?? '',
     ctrl: s.ctrl ?? s.points.map(() => null),
   })) as Shape[];
   return { shapes, levels, nextId: raw.nextId ?? shapes.length + 1 };
@@ -135,7 +141,7 @@ export function createShape(scene: Scene, o: ShapeInit): Shape {
     height: o.height ?? (o.closed || o.kind === 'circle' ? 0.2 : DEFAULT_STYLE.height),
     elevation: o.elevation ?? 0, mode: o.mode ?? 'solid',
     level: o.level ?? scene.levels[0].id, material: o.material ?? 'flat', variation: o.variation ?? 0.35, wear: o.wear ?? 0,
-    openings: [], profile: o.profile ?? 'flat', steps: o.steps ?? 12, dir: o.dir ?? 0,
+    openings: [], profile: o.profile ?? 'flat', steps: o.steps ?? 12, dir: o.dir ?? 0, group: '',
   };
   if (o.kind === 'circle') {
     if (!o.center || !o.radius) throw new Error('círculo precisa de center e radius');

@@ -3,7 +3,10 @@ import './styles.css';
 import { icons } from './icons';
 import type { Store } from '../core/store';
 import type { Command } from '../core/commands';
-import { type Shape, type MaterialKind, type Profile, MATERIALS, MATERIAL_COLORS, PROFILES, levelOf, baseY } from '../core/scene';
+import { type Shape, type MaterialKind, type Profile, MATERIALS, MATERIAL_COLORS, profilesFor, levelOf, baseY, bounds } from '../core/scene';
+import { PREFAB_CATEGORIES } from '../core/prefabs';
+import { type UserPrefab, builtinList, prefabShapes, packShapes, thumbnail, loadUserPrefabs, saveUserPrefabs } from './library';
+import type { Vec2 } from '../core/geometry';
 import { textureFor } from '../view3d/materials';
 import { PlanEditor, type Tool } from '../editor/plan-editor';
 import { Viewport3D } from '../view3d/viewport';
@@ -16,7 +19,7 @@ const PALETTE = ['#3ddc84', '#e6e8ea', '#8a939a', '#4b5258', '#4aa3ff', '#ffb547
 const MAT_NAMES: Record<MaterialKind, string> = { flat: 'Liso', concrete: 'Concreto', brick: 'Tijolo', stone: 'Pedra', wood: 'Madeira', tiles: 'Cerâmica', metal: 'Metal', ground: 'Terreno' };
 /** Cor sugerida ao escolher um material. */
 const SUGGESTED = MATERIAL_COLORS;
-const PROFILE_NAMES: Record<Profile, string> = { flat: 'Bloco', stairs: 'Escada', ramp: 'Rampa', roof: 'Telhado' };
+const PROFILE_NAMES: Record<Profile, string> = { flat: 'Bloco', stairs: 'Escada', ramp: 'Rampa', roof: 'Telhado', cone: 'Cone', dome: 'Cúpula', sphere: 'Esfera' };
 const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: 'select', label: 'Selecionar e editar', key: 'V' },
   { id: 'pencil', label: 'Lápis inteligente', key: 'D' },
@@ -45,6 +48,7 @@ export function mountApp(root: HTMLElement, store: Store) {
       <button data-v="2d" title="Planta (1)">2D</button><button data-v="split" title="Dividido (2)">Dividido</button><button data-v="3d" title="3D (3)">3D</button>
     </div>
     <div class="spacer"></div>
+    <button id="bLib" title="Biblioteca de peças (B)">${icons.library}Peças</button>
     <button id="bOpen" title="Abrir projeto (.json)">${icons.open}Abrir</button>
     <input type="file" id="fOpen" accept=".json,application/json" hidden>
     <button id="bAI" title="Comandos para IA">${icons.ai}IA</button>
@@ -62,13 +66,14 @@ export function mountApp(root: HTMLElement, store: Store) {
   </main>
   <aside><div id="levels"></div><div id="props"></div></aside>
   <footer><span id="stTool"></span><span id="stPos"></span><span id="stCount"></span><span class="spacer"></span>
-    <span><span class="k">Scroll</span> zoom · <span class="k">Espaço</span> arrastar · <span class="k">Del</span> apagar · <span class="k">Ctrl+clique</span> somar · <span class="k">Ctrl+A</span> tudo · <span class="k">Ctrl+D</span> duplicar</span></footer>
+    <span><span class="k">Scroll</span> zoom · <span class="k">Espaço</span> arrastar · <span class="k">Del</span> apagar · <span class="k">Ctrl+clique</span> somar · <span class="k">Ctrl+A</span> tudo · <span class="k">Ctrl+D</span> duplicar · <span class="k">Ctrl+G</span> agrupar · <span class="k">B</span> peças</span></footer>
   <div class="pop" id="ai">
     <h3 style="color:var(--accent)">Comandos (humanos e IA)</h3>
     <p>Lista de comandos JSON. Uma IA também pode usar <code>window.Lume</code> (veja <code>Lume.help()</code>).</p>
     <textarea id="aiText" spellcheck="false"></textarea>
     <div class="btns"><button id="aiScene">Ver cena</button><button id="aiHelp">Referência</button><button id="aiRun" class="primary">Executar</button></div>
   </div>
+  <div class="pop" id="lib"></div>
   <div class="pop" id="exp">
     <button data-exp="glb">glTF binário <small>.glb</small></button>
     <button data-exp="obj">OBJ <small>.obj</small></button>
@@ -123,10 +128,71 @@ export function mountApp(root: HTMLElement, store: Store) {
   $('bClear').onclick = () => { if (store.scene.shapes.length) { store.exec({ cmd: 'clear' }); toast('Tudo apagado · Ctrl+Z desfaz'); } };
 
   // ----- painéis flutuantes -----
-  const pops = ['ai', 'exp'];
+  const pops = ['ai', 'exp', 'lib'];
   const togglePop = (id: string) => pops.forEach(p => $(p).classList.toggle('open', p === id && !$(p).classList.contains('open')));
   $('bAI').onclick = () => togglePop('ai');
   $('bExport').onclick = () => togglePop('exp');
+  $('bLib').onclick = () => { renderLib(); togglePop('lib'); };
+
+  // ----- biblioteca de peças -----
+  let userPrefabs: UserPrefab[] = loadUserPrefabs();
+  /** Cria uma peça (pronta ou do usuário) em `at` e seleciona. */
+  const placePrefab = (ref: string, at: Vec2) => safe(() => {
+    if (ref.startsWith('user:')) {
+      const up = userPrefabs.find(u => u.id === ref.slice(5)); if (!up) return;
+      store.exec({ cmd: 'place', shapes: up.shapes, at: [at.x, at.y], group: up.shapes.length > 1 });
+    } else store.exec({ cmd: 'place', prefab: ref, at: [at.x, at.y] });
+    store.select(store.lastCreated); setTool('select');
+    toast('Peça colocada · arraste para posicionar');
+  });
+  const renderLib = () => {
+    const items = builtinList();
+    const card = (ref: string, name: string, shapes: () => Shape[], del = false) =>
+      `<button class="pf" draggable="true" data-pf="${esc(ref)}" title="${esc(name)}: clique para colocar no centro, ou arraste para a vista">
+        <img src="${thumbnail(ref + (del ? ':' + JSON.stringify(shapes()).length : ''), shapes())}" alt=""><span>${esc(name)}</span>${del ? `<span class="x" data-del="${esc(ref)}" title="Apagar peça">×</span>` : ''}</button>`;
+    $('lib').innerHTML = `<div class="hint">Clique para colocar no centro da planta, ou arraste até o 2D ou o 3D.</div>
+      ${PREFAB_CATEGORIES.map(cat => `<h4>${cat}</h4><div class="pfs">${items.filter(i => i.category === cat).map(i => card(i.id, i.name, () => prefabShapes(i.id))).join('')}</div>`).join('')}
+      <h4>Minhas peças</h4>${userPrefabs.length ? `<div class="pfs">${userPrefabs.map(u => card('user:' + u.id, u.name, () => u.shapes, true)).join('')}</div>`
+        : `<div class="hint">Selecione formas e use <b>Salvar como peça</b> no painel para reutilizar aqui.</div>`}`;
+    $('lib').querySelectorAll<HTMLElement>('.pf').forEach(b => {
+      b.onclick = e => {
+        const del = (e.target as HTMLElement).dataset.del;
+        if (del) { userPrefabs = userPrefabs.filter(u => 'user:' + u.id !== del); saveUserPrefabs(userPrefabs); renderLib(); return; }
+        $('lib').classList.remove('open'); placePrefab(b.dataset.pf!, plan.center);
+      };
+      b.ondragstart = e => { e.dataTransfer!.setData('text/lume-prefab', b.dataset.pf!); e.dataTransfer!.effectAllowed = 'copy'; };
+    });
+  };
+  // soltar peças nas vistas
+  const dropTarget = (pane: string, point: (e: MouseEvent) => Vec2 | null) => {
+    const el = $(pane);
+    el.addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('text/lume-prefab')) { e.preventDefault(); el.classList.add('drop'); } });
+    el.addEventListener('dragleave', () => el.classList.remove('drop'));
+    el.addEventListener('drop', e => {
+      el.classList.remove('drop');
+      const ref = e.dataTransfer?.getData('text/lume-prefab'); if (!ref) return;
+      e.preventDefault(); e.stopPropagation(); $('lib').classList.remove('open');
+      const p = point(e); if (p) placePrefab(ref, p);
+    });
+  };
+  dropTarget('pane2d', e => plan.dropPoint(e));
+  dropTarget('pane3d', e => ed3d.dropPoint(e));
+
+  // ----- copiar / colar -----
+  let clip: { shapes: Shape[]; at: Vec2; n: number } | null = null;
+  const copySel = () => {
+    const list = store.selectedShapes; if (!list.length) return false;
+    const b = bounds(list)!;
+    clip = { shapes: packShapes(list), at: { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }, n: 0 };
+    return true;
+  };
+  const paste = () => safe(() => {
+    if (!clip) return;
+    clip.n++;
+    const off = store.settings.gridStep * 2 * clip.n;
+    store.exec({ cmd: 'place', shapes: clip.shapes, at: [clip.at.x + off, clip.at.y + off], group: 'keep', onTop: false });
+    store.select(store.lastCreated); toast(`${store.lastCreated.length} forma(s) colada(s)`);
+  });
   $<HTMLTextAreaElement>('aiText').value = JSON.stringify(API_SPEC.example, null, 1);
   $('aiRun').onclick = () => safe(() => {
     const r = store.exec(JSON.parse($<HTMLTextAreaElement>('aiText').value) as Command[]);
@@ -160,7 +226,7 @@ export function mountApp(root: HTMLElement, store: Store) {
   // arrastar e soltar um arquivo de projeto na janela
   addEventListener('dragover', e => e.preventDefault());
   addEventListener('drop', async e => {
-    e.preventDefault(); const f = e.dataTransfer?.files[0]; if (!f) return;
+    e.preventDefault(); const f = e.dataTransfer?.files[0]; if (!f) return; // peças são tratadas nas vistas
     try { store.loadScene(parseProject(JSON.parse(await f.text()))); plan.fit(); view3d.fit(); toast(`Projeto aberto: ${f.name}`); }
     catch (err) { toast('Não foi possível abrir: ' + (err as Error).message); }
   });
@@ -210,6 +276,9 @@ export function mountApp(root: HTMLElement, store: Store) {
     $('oDel').onclick = () => safe(() => deleteSelection(store));
   };
 
+  const repeatState = { count: 3, dir: 'x' as 'x' | 'y', gap: 0 };
+  const groupSel = () => safe(() => { if (store.selection.length > 1) { store.exec({ cmd: 'group', ids: store.selection }); toast('Agrupado · Ctrl+Shift+G desfaz o grupo'); } });
+  const ungroupSel = () => safe(() => { if (store.selectedShapes.some(x => x.group)) { const ids = [...store.selection]; store.exec({ cmd: 'ungroup', ids }); store.select(ids); toast('Grupo desfeito'); } });
   const renderProps = () => {
     if (store.selectedOpening) return renderOpening();
     const el = $('props'), list = store.selectedShapes, s = list[0];
@@ -225,6 +294,7 @@ export function mountApp(root: HTMLElement, store: Store) {
     const type = multi ? `${list.length} formas` : s.kind === 'circle' ? 'Círculo' : s.closed ? `Polígono · ${s.points.length} lados` : `Linha · ${s.points.length - 1} segmento(s)`;
     const mixed = (k: keyof Shape) => multi && list.some(x => x[k] !== s[k]);
     const ci = connectInfo(store), np = store.points.length;
+    const grouped = list.some(x => x.group);
     el.innerHTML = `<h3>${multi ? 'Seleção múltipla: altera tudo junto' : 'Forma selecionada'}</h3>
       <div class="row"><span class="badge">${type}</span>${np ? ` <span class="badge">${np} ponto(s)</span>` : ''}</div>
       ${np ? `<div class="row"><h3>Pontos</h3><div class="btns">
@@ -235,9 +305,9 @@ export function mountApp(root: HTMLElement, store: Store) {
       ${multi ? '' : `<div class="row"><input type="text" id="pName" placeholder="Nome (ex.: parede norte)" value="${esc(s.name)}"></div>`}
       <div class="row"><label>Cor ${mixed('color') ? '<span>vários</span>' : ''}</label><div class="swatches">${swatches(mixed('color') ? '' : s.color)}</div></div>
       ${allClosed ? `<div class="row"><label>Tipo 3D</label><div class="seg" id="pMode"><button data-m="solid" class="${!mixed('mode') && s.mode === 'solid' ? 'on' : ''}">Bloco</button><button data-m="walls" class="${!mixed('mode') && s.mode === 'walls' ? 'on' : ''}">Paredes</button></div></div>` : ''}
-      ${list.every(x => x.closed && x.mode === 'solid' && x.kind === 'poly') ? `<div class="row"><label>Forma 3D</label><div class="seg" id="pProf">${PROFILES.map(pf =>
+      ${list.every(x => x.closed && x.mode === 'solid' && x.kind === s.kind) ? `<div class="row"><label>Forma 3D</label><div class="seg" id="pProf">${profilesFor(s).map(pf =>
         `<button data-p="${pf}" class="${!mixed('profile') && s.profile === pf ? 'on' : ''}">${PROFILE_NAMES[pf]}</button>`).join('')}</div></div>
-      ${s.profile !== 'flat' ? `<div class="row btns"><button id="pDir" title="Gira o sentido da subida / cumeeira">${icons.rotateDir}Girar direção</button>
+      ${s.kind === 'poly' && ['stairs', 'ramp', 'roof'].includes(s.profile) ? `<div class="row btns"><button id="pDir" title="Gira o sentido da subida / cumeeira">${icons.rotateDir}Girar direção</button>
         ${(s.profile === 'stairs' || s.profile === 'ramp') && nextLevelGap(s) ? `<button id="pToNext" title="Altura exata até o piso do andar de cima">Até o andar de cima</button>` : ''}</div>` : ''}
       ${s.profile === 'stairs' ? slider('steps', 'Degraus', 2, 40, 1, s.steps, FMT.steps) : ''}` : ''}
       <div class="row"><label>Material</label><div class="mats">${matButtons(list)}</div></div>
@@ -249,6 +319,19 @@ export function mountApp(root: HTMLElement, store: Store) {
       ${slider('rotation', 'Rotação', -180, 180, store.settings.snap ? 15 : 1, s.rotation, FMT.rotation)}
       ${slider('scale', 'Tamanho', 0.1, 4, 0.05, s.scale, FMT.scale)}
       <div class="row btns"><button id="pDup">Duplicar</button><button id="pDel">Apagar</button></div>
+      <h3 style="margin-top:14px">Organizar</h3>
+      <div class="row btns">
+        ${multi && !grouped ? `<button id="pGroup" title="Ctrl+G">${icons.group}Agrupar</button>` : ''}
+        ${grouped ? `<button id="pUngroup" title="Ctrl+Shift+G">${icons.ungroup}Desagrupar</button>` : ''}
+        <button id="pMirX" title="Espelhar esquerda ↔ direita">${icons.mirrorX}</button>
+        <button id="pMirY" title="Espelhar frente ↔ trás">${icons.mirrorY}</button>
+        <button id="pSave" title="Guardar na biblioteca para reutilizar">${icons.save}Salvar como peça</button></div>
+      <div class="row"><label>Repetir em série</label><div class="inl">
+        <input type="number" id="rCount" min="2" max="100" value="${repeatState.count}" title="Quantidade total">
+        <div class="seg" id="rDir"><button data-d="x" class="${repeatState.dir === 'x' ? 'on' : ''}" title="Para a direita">→</button><button data-d="y" class="${repeatState.dir === 'y' ? 'on' : ''}" title="Para baixo">↓</button></div>
+        <input type="number" id="rGap" step="0.1" value="${repeatState.gap}" title="Folga entre cópias (m)">
+        <button id="rGo">${icons.repeat}Repetir</button></div>
+        <div class="help">Quantidade · direção · folga em metros (0 = encostadas, bom para cercas e muros)</div></div>
       <h3 style="margin-top:18px">Atalhos de edição <span style="font-weight:400">(2D e 3D)</span></h3>
       <div class="help">
         <span class="badge">Arrastar no vazio</span> caixa de seleção<br>
@@ -301,6 +384,33 @@ export function mountApp(root: HTMLElement, store: Store) {
       inp.onchange = () => store.endGesture();
     });
     $('pDup').onclick = () => duplicateSelection(store);
+    const ids = list.map(x => x.id);
+    document.getElementById('pGroup')?.addEventListener('click', () => groupSel());
+    document.getElementById('pUngroup')?.addEventListener('click', () => ungroupSel());
+    $('pMirX').onclick = () => safe(() => store.exec({ cmd: 'mirror', ids, axis: 'x' }));
+    $('pMirY').onclick = () => safe(() => store.exec({ cmd: 'mirror', ids, axis: 'y' }));
+    $('pSave').onclick = () => {
+      // nome inline (prompt() pode ser bloqueado quando o app roda embutido)
+      const row = document.createElement('div'); row.className = 'row inl';
+      row.innerHTML = `<input type="text" id="saveName" placeholder="Nome da peça" value="${esc(s.name || 'Minha peça')}"><button id="saveOk" class="primary">Salvar</button>`;
+      $('pSave').parentElement!.after(row);
+      const inp = $<HTMLInputElement>('saveName'); inp.focus(); inp.select();
+      const done = () => {
+        const name = inp.value.trim(); if (!name) return;
+        userPrefabs.push({ id: Date.now().toString(36), name, shapes: packShapes(list) }); saveUserPrefabs(userPrefabs);
+        toast(`"${name}" salva em Peças (B)`); renderProps();
+      };
+      $('saveOk').onclick = done;
+      inp.onkeydown = k => { if (k.key === 'Enter') done(); if (k.key === 'Escape') renderProps(); };
+    };
+    el.querySelectorAll<HTMLElement>('#rDir button').forEach(b => (b.onclick = () => { repeatState.dir = b.dataset.d as 'x' | 'y'; renderProps(); }));
+    $('rGo').onclick = () => safe(() => {
+      repeatState.count = Math.max(2, Math.min(100, Math.round(+$<HTMLInputElement>('rCount').value || 3)));
+      repeatState.gap = +$<HTMLInputElement>('rGap').value || 0;
+      const b = bounds(list)!, step = (repeatState.dir === 'x' ? b.maxX - b.minX : b.maxY - b.minY) + repeatState.gap;
+      store.exec({ cmd: 'array', ids, count: repeatState.count, ...(repeatState.dir === 'x' ? { dx: step } : { dy: step }) });
+      store.select([...ids, ...store.lastCreated]); toast(`${repeatState.count - 1} cópia(s) criada(s)`);
+    });
     $('pDel').onclick = () => deleteSelection(store);
     if (np) {
       $('pDelPts').onclick = () => safe(() => deleteSelection(store));
@@ -371,6 +481,10 @@ export function mountApp(root: HTMLElement, store: Store) {
     if (mod && k === 'y') { e.preventDefault(); store.redo(); return; }
     if (mod && k === 'd') { e.preventDefault(); duplicateSelection(store); return; }
     if (mod && k === 'a') { e.preventDefault(); store.select(store.scene.shapes.map(x => x.id)); return; }
+    if (mod && k === 'c') { if (copySel()) { e.preventDefault(); toast('Copiado'); } return; }
+    if (mod && k === 'x') { if (copySel()) { e.preventDefault(); clip!.n = -1; safe(() => deleteSelection(store)); toast('Recortado'); } return; }
+    if (mod && k === 'v') { if (clip) { e.preventDefault(); paste(); } return; }
+    if (mod && k === 'g') { e.preventDefault(); e.shiftKey ? ungroupSel() : groupSel(); return; }
     if (mod) return;
     if (k === 'delete' || k === 'backspace') { safe(() => deleteSelection(store)); return; }
     if (k === 'escape') { store.select(null); pops.forEach(p => $(p).classList.remove('open')); }
@@ -378,6 +492,7 @@ export function mountApp(root: HTMLElement, store: Store) {
     if (k === 'g') $('tGrid').click();
     if (k === 's') $('tSnap').click();
     if (k === 'f') $('bFit').click();
+    if (k === 'b') $('bLib').click();
     if (k === 'pageup' || k === 'pagedown') {
       e.preventDefault();
       const ls = [...store.scene.levels].sort((a, b) => a.elevation - b.elevation), i = ls.findIndex(l => l.id === store.activeLevel);
