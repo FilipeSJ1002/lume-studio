@@ -32,6 +32,7 @@ const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: 'door', label: 'Porta (clique numa parede)', key: 'P' },
   { id: 'window', label: 'Janela (clique numa parede)', key: 'J' },
   { id: 'sculpt', label: 'Esculpir terreno (Shift inverte)', key: 'T' },
+  { id: 'measure', label: 'Trena: arraste para medir (Shift trava ângulo)', key: 'M' },
   { id: 'pan', label: 'Mover vista', key: 'H' },
 ];
 type ViewMode = '2d' | 'split' | '3d';

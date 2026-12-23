@@ -28,6 +28,8 @@ npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 - **Planta de casa**: marque qualquer piso ou cômodo como *Cômodo* e a planta mostra o nome e a área (m²). A peça *Casa 2 quartos* já vem com sala, cozinha, quartos, banheiro, portas e janelas, pronta para editar.
 - **Móveis de casa**: sofá, rack com TV, guarda-roupa, bancada de cozinha, geladeira, vaso sanitário, pia, box com chuveiro, tapete e vaso com planta.
 - **Telhado automático**: selecione as paredes da casa e um clique cria o telhado de duas águas com beiral, no sentido certo, mesmo com a casa girada.
+- **Trena** (M): arraste entre dois pontos para ver distância, ângulo e Δx/Δy; gruda nos cantos das formas.
+- **Mundos grandes mais leves**: peças iguais dividem a mesma geometria e o mesmo material, e os contornos viram um só desenho.
 - **Foto da vista 3D** (Exportar → Foto da vista 3D): PNG em alta resolução, sem grade nem linhas de edição.
 - **Imagem da planta** (Exportar → Imagem da planta): PNG em alta resolução com nomes, áreas, portas, móveis e escala gráfica.
 - **Organizar**: agrupar (Ctrl+G), copiar/recortar/colar (Ctrl+C/X/V), espelhar e repetir em série (cercas, colunas, muros).
@@ -75,6 +77,7 @@ o que dá desfazer/refazer, validação e lotes atômicos de graça, e prepara o
 | [ / ] | Pincel menor / maior | K | Modo caminhar (Esc sai) |
 | Arrastar no vazio | Caixa de seleção | Alt (arrastando ponto) | Sem ímã |
 | 3D: botão direito | Girar câmera | 3D: Shift+direito | Mover câmera |
+| M | Trena (arraste para medir; Shift trava o ângulo) | Esc | Apaga a medição |
 
 ## Roteiro
 1. ~~Desenho inteligente 2D~~ · ~~Edição de pontos~~ · ~~3D e exportação~~ · ~~Seleção múltipla e conexões~~ · ~~Edição no 3D~~

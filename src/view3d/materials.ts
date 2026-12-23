@@ -43,6 +43,22 @@ function asTexture(c: HTMLCanvasElement, tile: number, srgb: boolean) {
   return t;
 }
 
+/**
+ * Materiais iguais são compartilhados entre as formas (menos trocas de estado na placa de vídeo).
+ * Quem recebe um material daqui não deve descartá-lo: o cache cuida disso.
+ */
+const mats = new Map<string, THREE.MeshStandardMaterial>();
+export function sharedMaterial(s: Shape, selected: boolean, night = 0): THREE.MeshStandardMaterial {
+  const n = s.glow > 0 && !selected ? Math.round(night * 50) / 50 : 0;
+  const key = `${s.material}|${s.color}|${q(s.variation)}|${q(s.wear)}|${s.glow}|${selected}|${n}|${!!s.terrain}`;
+  let m = mats.get(key);
+  if (!m) {
+    m = materialFor(s, selected, n); m.userData.shared = true; mats.set(key, m);
+    if (mats.size > 300) { const [k, old] = mats.entries().next().value!; mats.delete(k); old.dispose(); }
+  } else { mats.delete(key); mats.set(key, m); }
+  return m;
+}
+
 export function materialFor(s: Shape, selected: boolean, night = 0): THREE.MeshStandardMaterial {
   // brilho próprio: mais forte à noite; a seleção (verde) tem prioridade
   const glow = !selected && s.glow > 0;

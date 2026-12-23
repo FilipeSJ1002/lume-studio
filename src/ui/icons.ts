@@ -25,6 +25,7 @@ export const icons = {
   window: I('<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M12 4v16M4 12h16"/>'),
   rotateDir: I('<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v4h-4"/>'),
   sculpt: I('<path d="M2 20 8.5 9l4 6 3-4L22 20z"/><path d="M7.2 11.2 8.5 9l1.6 2.4"/>'),
+  measure: I('<path d="M3 15 15 3l6 6L9 21z"/><path d="m7 11 2 2M10 8l2 2M13 5l2 2"/>'),
   walk: I('<circle cx="13" cy="4" r="2"/><path d="m9 21 3-7 3 3v4M7 12l3-4h4l3 4M12 14l-1-6"/>'),
   roof: I('<path d="M3 12 12 4l9 8"/><path d="M5 10v10h14V10"/>'),
   sun: I('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),

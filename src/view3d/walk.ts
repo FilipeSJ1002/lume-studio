@@ -56,6 +56,7 @@ export class WalkMode {
 
   /** Objetos sólidos para colisão (sem bordas, alças, portas e vidros). */
   private solids() {
+    this.vp.content.updateMatrixWorld();
     const out: THREE.Object3D[] = [];
     this.vp.content.traverse(o => { if ((o as THREE.Mesh).isMesh && !o.userData.opening && !o.userData.water) out.push(o); }); // água não segura
     return out;

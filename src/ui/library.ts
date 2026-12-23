@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { Store } from '../core/store';
 import { type Shape, bounds, clone } from '../core/scene';
 import { PREFABS } from '../core/prefabs';
-import { buildGeometry } from '../view3d/mesh-builder';
+import { buildGeometry, placeMesh } from '../view3d/mesh-builder';
 import { materialFor } from '../view3d/materials';
 
 export interface UserPrefab { id: string; name: string; shapes: Shape[] }
@@ -44,7 +44,7 @@ export function thumbnail(key: string, shapes: Shape[]): string {
     for (const s of shapes) {
       const mat = materialFor(s, false); made.push(mat);
       const m = new THREE.Mesh(buildGeometry(s).geo, mat);
-      m.position.y = s.elevation; scene.add(m); box.expandByObject(m);
+      m.position.y = s.elevation; placeMesh(m, s); m.updateMatrixWorld(); scene.add(m); box.expandByObject(m);
     }
     const c = box.getCenter(new THREE.Vector3()), r = Math.max(0.3, box.getSize(new THREE.Vector3()).length() / 2);
     const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 1000);

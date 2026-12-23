@@ -6,8 +6,9 @@ import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js';
 import type { Store } from '../core/store';
 import { type Shape, type Opening, bounds, baseY, levelOf } from '../core/scene';
-import { buildGeometry, openingFrame } from './mesh-builder';
-import { materialFor } from './materials';
+import { placeMesh, buildGeometry, openingFrame } from './mesh-builder';
+import { sharedMaterial } from './materials';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const ACCENT = 0x3ddc84;
 
@@ -84,23 +85,39 @@ export class Viewport3D {
     for (const c of [...this.content.children]) {
       this.content.remove(c);
       // geometrias ficam no cache do mesh-builder; só os materiais são descartados
-      c.traverse(o => { const m = o as THREE.Mesh; if (o.userData.own) m.geometry?.dispose(); (m.material as THREE.Material | undefined)?.dispose?.(); });
+      c.traverse(o => {
+        const m = o as THREE.Mesh; if (o.userData.own) m.geometry?.dispose();
+        const mat = m.material as THREE.Material | undefined; if (mat && !mat.userData.shared) mat.dispose();
+      });
     }
+    const lines: THREE.BufferGeometry[] = [];
     for (const s of this.store.scene.shapes) {
       if (!levelOf(this.store.scene, s).visible) continue;
       let built: ReturnType<typeof buildGeometry>;
       try { built = buildGeometry(s); } catch { continue; }
       const geo = built.geo;
       const isSel = this.store.isSelected(s.id);
-      const mat = materialFor(s, isSel, this.night);
+      const mat = sharedMaterial(s, isSel, this.night);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.y = baseY(this.store.scene, s); mesh.castShadow = mesh.receiveShadow = true;
+      placeMesh(mesh, s);
       mesh.userData = { id: s.id, water: s.material === 'water' }; mesh.name = s.name || s.id;
       if (s.material === 'water') { mesh.castShadow = false; mesh.renderOrder = 2; }
-      const edges = new THREE.LineSegments(built.edges, new THREE.LineBasicMaterial({ color: isSel ? ACCENT : 0x000000, transparent: !isSel, opacity: isSel ? 1 : 0.25 }));
-      edges.name = '__edges'; mesh.add(edges);
+      if (isSel) {
+        const edges = new THREE.LineSegments(built.edges, new THREE.LineBasicMaterial({ color: ACCENT }));
+        edges.name = '__edges'; edges.raycast = () => {}; mesh.add(edges);
+      } else if (built.edges.getAttribute('position')) {
+        // contornos das formas não selecionadas: juntados num desenho só (uma chamada à placa de vídeo)
+        mesh.updateMatrix(); lines.push(built.edges.clone().applyMatrix4(mesh.matrix));
+      }
       this.content.add(mesh);
       for (const o of s.openings) this.addOpeningMeshes(mesh, s, o);
+    }
+    if (lines.length) {
+      const merged = new THREE.LineSegments(mergeGeometries(lines, false)!, new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25 }));
+      lines.forEach(g => g.dispose());
+      merged.name = '__edges'; merged.userData.own = true; merged.raycast = () => {}; // não atrapalha cliques
+      this.content.add(merged);
     }
     this.grid.visible = this.store.settings.grid;
     this.grid.position.y = this.store.level.elevation + 0.002; // a grade acompanha o andar ativo

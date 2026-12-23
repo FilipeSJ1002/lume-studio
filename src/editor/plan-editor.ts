@@ -9,7 +9,7 @@ import {
   type Shape, type Opening, toLocal, levelOf, outline, isWall, openingPlacement, OPENING_DEFAULTS, worldPoints, segmentCount, ctrlWorld, segmentMid, segmentLength, toWorld, bounds,
 } from '../core/scene';
 
-export type Tool = 'select' | 'pencil' | 'rect' | 'circle' | 'wall' | 'door' | 'window' | 'sculpt' | 'pan';
+export type Tool = 'select' | 'pencil' | 'rect' | 'circle' | 'wall' | 'door' | 'window' | 'sculpt' | 'measure' | 'pan';
 type Handle = { kind: 'vert' | 'mid' | 'radius'; i: number; p: Vec2 };
 type Drag =
   | { type: 'pan'; sx: number; sy: number; vx: number; vy: number }
@@ -19,7 +19,8 @@ type Drag =
   | { type: 'mid' | 'radius'; id: string; i: number }
   | { type: 'opening'; id: string }
   | { type: 'sculpt'; op: SculptStroke }
-  | { type: 'rect' | 'circle'; a: Vec2; b: Vec2 };
+  | { type: 'rect' | 'circle'; a: Vec2; b: Vec2 }
+  | { type: 'measure'; a: Vec2; b: Vec2 };
 
 const ACCENT = '#3ddc84';
 
@@ -37,6 +38,8 @@ export class PlanEditor {
   private mouse: Vec2 = v(0, 0);
   private spaceDown = false;
   private raf = 0;
+  /** Última medição da trena (fica na tela até a próxima). */
+  tape: { a: Vec2; b: Vec2 } | null = null;
 
   constructor(private canvas: HTMLCanvasElement, private store: Store) {
     this.ctx = canvas.getContext('2d')!;
@@ -45,7 +48,7 @@ export class PlanEditor {
     this.bind();
   }
 
-  setTool(t: Tool) { this.tool = t; this.wallPts = null; this.updateCursor(); this.redraw(); }
+  setTool(t: Tool) { this.tool = t; this.wallPts = null; if (t !== 'measure') this.tape = null; this.updateCursor(); this.redraw(); }
 
   // ---------- coordenadas ----------
   private get W() { return this.printSize?.w ?? this.canvas.clientWidth; }
@@ -145,6 +148,7 @@ export class PlanEditor {
         else this.wallPts.push(q);
         return this.redraw();
       }
+      if (tool === 'measure') { const a = this.snapOrVertex(p); this.tape = null; this.drag = { type: 'measure', a, b: a }; return; }
       if (tool === 'rect' || tool === 'circle') { const a = this.snap(p); this.drag = { type: tool, a, b: a }; return; }
       if (tool === 'sculpt') {
         const t = this.ordered.reverse().find(s => s.terrain && this.store.editable2D(s) && this.hit(s, p));
@@ -232,6 +236,7 @@ export class PlanEditor {
           case 'sculpt': d.op.dab(p); return this.redraw();
           case 'marquee': { const r = c.getBoundingClientRect(); d.b = v(e.clientX - r.left, e.clientY - r.top); return this.redraw(); }
           case 'rect': case 'circle': d.b = this.snap(p); return this.redraw();
+          case 'measure': d.b = this.tapeEnd(d.a, p, e.shiftKey); return this.redraw();
         }
       } catch (err) { this.onToast(String((err as Error).message)); }
     });
@@ -251,6 +256,7 @@ export class PlanEditor {
       if (d.type === 'points') { const hit = d.op.snapHit; d.op.end(); if (hit) this.onToast('Pontos conectados'); }
       if (d.type === 'mid' || d.type === 'radius' || d.type === 'opening') st.endGesture();
       if (d.type === 'sculpt') d.op.end();
+      if (d.type === 'measure' && dist(d.a, d.b) > 0.01) { this.tape = { a: d.a, b: d.b }; this.onToast(`Distância: ${dist(d.a, d.b).toFixed(2).replace('.', ',')} m`); }
       if (d.type === 'marquee') {
         if (Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) < 4) { if (!d.additive) st.select(null); }
         else {
@@ -295,6 +301,7 @@ export class PlanEditor {
       if (e.key === ' ' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) { this.spaceDown = true; this.canvas.style.cursor = 'grab'; }
       if (e.key === 'Enter' && this.wallPts) this.finishWall();
       if (e.key === 'Escape' && this.wallPts) { this.wallPts = null; this.redraw(); }
+      if (e.key === 'Escape' && this.tape) { this.tape = null; this.redraw(); }
     });
     addEventListener('keyup', e => { if (e.key === ' ') { this.spaceDown = false; this.updateCursor(); } });
   }
@@ -375,6 +382,12 @@ export class PlanEditor {
       ctx.strokeStyle = 'rgba(61,220,132,.75)'; ctx.lineWidth = 2; ctx.beginPath();
       this.stroke.forEach((p, i) => { const q = this.toScreen(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
       ctx.stroke();
+    }
+    const tp = d?.type === 'measure' ? d : this.tool === 'measure' ? this.tape : null;
+    if (tp && dist(tp.a, tp.b) > 0.01) this.drawTape(tp.a, tp.b);
+    else if (this.tool === 'measure' && !d) { // ponto onde a trena vai começar
+      const q = this.toScreen(this.snapOrVertex(this.mouse));
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(q.x, q.y, 5, 0, Math.PI * 2); ctx.stroke();
     }
     if (this.tool === 'sculpt') { // círculo do pincel
       const q = this.toScreen(this.mouse), r = this.store.brush.radius * this.view.z;
@@ -529,6 +542,35 @@ export class PlanEditor {
       ctx.beginPath(); pts.forEach((p, i) => { const q = this.toScreen(lerp(c, p, k)); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.stroke();
     }
     ctx.restore();
+  }
+
+  /** Fim da trena: gruda em pontos; com Shift trava em 0°/45°/90°. */
+  private tapeEnd(a: Vec2, p: Vec2, lock: boolean): Vec2 {
+    if (!lock) return this.snapOrVertex(p);
+    const d = sub(p, a), L = Math.hypot(d.x, d.y), ang = Math.round(Math.atan2(d.y, d.x) / (Math.PI / 4)) * (Math.PI / 4);
+    return add(a, v(Math.cos(ang) * L, Math.sin(ang) * L));
+  }
+
+  /** Desenha a trena: linha com marcas nas pontas, distância, Δx/Δy e ângulo. */
+  private drawTape(a: Vec2, b: Vec2) {
+    const { ctx } = this, A = this.toScreen(a), B = this.toScreen(b);
+    const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L * 7, ny = dx / L * 7;
+    ctx.save(); ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y);
+    for (const P of [A, B]) { ctx.moveTo(P.x - nx, P.y - ny); ctx.lineTo(P.x + nx, P.y + ny); }
+    ctx.stroke();
+    // marcas a cada metro (se couber)
+    const m = dist(a, b);
+    if (this.view.z >= 12 && m < 400) {
+      ctx.lineWidth = 1; ctx.beginPath();
+      for (let i = 1; i < m; i++) { const t = i / m, x = A.x + dx * t, y = A.y + dy * t, k = i % 5 ? 0.45 : 0.8; ctx.moveTo(x - nx * k, y - ny * k); ctx.lineTo(x + nx * k, y + ny * k); }
+      ctx.stroke();
+    }
+    ctx.restore();
+    const ddx = Math.abs(b.x - a.x), ddy = Math.abs(b.y - a.y), ang = Math.round((-Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI);
+    const f = (n: number) => n.toFixed(2).replace('.', ',');
+    this.label(lerp(a, b, 0.5), `${f(m)} m · ${ang}°`);
+    if (ddx > 0.05 && ddy > 0.05) this.label(b, `Δx ${f(ddx)} · Δy ${f(ddy)}`);
   }
 
   private drawGhost(pts: Vec2[], closed: boolean, label: string) {

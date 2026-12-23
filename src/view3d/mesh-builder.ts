@@ -240,7 +240,20 @@ function fixWinding(geo: THREE.BufferGeometry) {
   return g;
 }
 
+/**
+ * Formas sem vãos e que não são terreno são montadas na origem, sem giro: a vista 3D aplica
+ * posição e giro no objeto. Assim cópias iguais (árvores, móveis repetidos) dividem a mesma geometria.
+ */
+export const canonical = (s: Shape) => !s.terrain && !s.openings.length;
+
+/** Posição e giro do objeto 3D de uma forma montada na origem (ver `canonical`). */
+export function placeMesh(m: THREE.Object3D, s: Shape) {
+  if (!canonical(s)) return;
+  m.position.x = s.x; m.position.z = s.y; m.rotation.y = (-s.rotation * Math.PI) / 180;
+}
+
 export function buildGeometry(s: Shape) {
+  if (canonical(s) && (s.x || s.y || s.rotation)) s = { ...s, x: 0, y: 0, rotation: 0 };
   const key = geoKey(s);
   let e = cache.get(key);
   if (e) { cache.delete(key); cache.set(key, e); return e; }
@@ -251,7 +264,7 @@ export function buildGeometry(s: Shape) {
   // arestas da parede inteira: o corte deixa costuras em "T" que viram linhas soltas; os vãos já têm moldura
   e = { geo, edges: s.terrain ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(whole, 25) };
   cache.set(key, e);
-  if (cache.size > 400) { const [k, old] = cache.entries().next().value!; cache.delete(k); old.geo.dispose(); old.edges.dispose(); }
+  if (cache.size > 3000) { const [k, old] = cache.entries().next().value!; cache.delete(k); old.geo.dispose(); old.edges.dispose(); }
   return e;
 }
 
