@@ -1,4 +1,5 @@
 /** Monta a interface: barra superior, ferramentas laterais, painel de propriedades e painéis flutuantes. */
+import { ALONG_SETS, SCATTER_SETS, PATH_KINDS, type PathKind } from '../core/tool-sets';
 import './styles.css';
 import { icons } from './icons';
 import type { Store } from '../core/store';
@@ -27,6 +28,10 @@ const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: 'select', label: 'Selecionar e editar', key: 'V' },
   { id: 'pencil', label: 'Lápis inteligente', key: 'D' },
   { id: 'wall', label: 'Parede (clique ponto a ponto)', key: 'W' },
+  { id: 'path', label: 'Caminho / estrada (clique ponto a ponto)', key: 'U' },
+  { id: 'fence', label: 'Cerca, muro ou fileira (clique ponto a ponto)', key: 'Q' },
+  { id: 'nature', label: 'Pincel de natureza (arraste; Shift apaga)', key: 'N' },
+  { id: 'style', label: 'Copiar estilo: clique numa forma e depois nas outras', key: 'I' },
   { id: 'rect', label: 'Retângulo', key: 'R' },
   { id: 'circle', label: 'Círculo', key: 'C' },
   { id: 'door', label: 'Porta (clique numa parede)', key: 'P' },
@@ -349,21 +354,43 @@ export function mountApp(root: HTMLElement, store: Store) {
   const SCULPT_NAMES: Record<SculptMode, string> = { raise: 'Subir', lower: 'Descer', smooth: 'Suavizar', flatten: 'Aplanar', noise: 'Morros' };
   const newTerrain = { w: 40, d: 40, cell: 1, hills: true };
   const terrains = () => store.scene.shapes.filter(x => x.terrain && x.level === store.activeLevel);
-  const ALONG_SETS: { name: string; prefab: string; gap: number; sides: 'center' | 'both' }[] = [
-    { name: 'Cerca', prefab: 'fence', gap: 4, sides: 'center' },
-    { name: 'Muro de pedra', prefab: 'wallStone', gap: 6, sides: 'center' },
-    { name: 'Postes (dois lados)', prefab: 'lamp', gap: 12, sides: 'both' },
-    { name: 'Árvores (dois lados)', prefab: 'tree', gap: 7, sides: 'both' },
-    { name: 'Pinheiros', prefab: 'pine', gap: 4, sides: 'center' },
-    { name: 'Arbustos', prefab: 'bush', gap: 2.5, sides: 'center' },
-    { name: 'Tochas (dois lados)', prefab: 'torch', gap: 6, sides: 'both' },
-  ];
-  const SCATTER_SETS = [
-    { name: 'Floresta de pinheiros', prefabs: ['pine', 'pine', 'pine', 'tree'], spacing: 2.2 },
-    { name: 'Bosque', prefabs: ['tree', 'tree', 'bush', 'pine'], spacing: 2.6 },
-    { name: 'Arbustos', prefabs: ['bush'], spacing: 1.4 },
-    { name: 'Pedras', prefabs: ['rock', 'rock', 'bush'], spacing: 1.8 },
-  ];
+  /** Opções das ferramentas Caminho, Cerca, Pincel de natureza e Copiar estilo. */
+  const renderToolOpts = () => {
+    const el = $('props'), T = store.tools, t = plan.tool;
+    const range = (id: string, label: string, min: number, max: number, step: number, val: number, unit: string) =>
+      `<div class="row"><label>${label} <span id="${id}v">${val.toFixed(step < 1 ? 1 : 0).replace('.', ',')}${unit}</span></label><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"></div>`;
+    const lineHelp = `<div class="help"><span class="badge">Clique</span> ponto a ponto · <span class="badge">Duplo clique</span>, <span class="badge">Enter</span> ou botão direito termina · clicar no primeiro ponto fecha a volta · <span class="badge">Esc</span> cancela</div>`;
+    if (t === 'path') el.innerHTML = `<h3>Caminho / estrada</h3>
+      <div class="row"><label>Tipo</label><div class="seg wrap" id="pKind">${(Object.keys(PATH_KINDS) as PathKind[]).map(k => `<button data-k="${k}" class="${T.path.kind === k ? 'on' : ''}"><i class="sw" style="background:${PATH_KINDS[k].color}"></i>${PATH_KINDS[k].name}</button>`).join('')}</div></div>
+      ${range('pW', 'Largura', 0.5, 12, 0.1, T.path.width, ' m')}
+      <div class="row"><label>Atalhos</label><div class="seg" id="pPre">${[['Trilha', 0.8], ['Calçada', 1.4], ['Rua', 6], ['Avenida', 10]].map(([n, w]) => `<button data-w="${w}">${n}</button>`).join('')}</div></div>
+      ${lineHelp}<div class="help">Sobre um terreno, terra, areia, pedra e grama viram pintura do solo e acompanham o relevo. Fora dele, o caminho vira uma faixa de piso.</div>`;
+    if (t === 'fence') el.innerHTML = `<h3>Cerca, muro ou fileira</h3>
+      <div class="row"><label>O que colocar</label><select id="fSet">${ALONG_SETS.map((x, i) => `<option value="${i}" ${T.fence.set === i ? 'selected' : ''}>${x.name}</option>`).join('')}</select></div>
+      ${range('fGap', 'Distância entre peças', 1, 30, 0.5, T.fence.gap, ' m')}
+      ${lineHelp}<div class="help">As peças seguem cada trecho e viram nas esquinas.</div>`;
+    if (t === 'nature') el.innerHTML = `<h3>Pincel de natureza</h3>
+      <div class="row"><label>O que plantar</label><div class="seg wrap" id="nSet">${SCATTER_SETS.map((x, i) => `<button data-i="${i}" class="${T.nature.set === i ? 'on' : ''}">${x.name}</button>`).join('')}</div></div>
+      ${range('nR', 'Tamanho do pincel', 1, 20, 0.5, T.nature.radius, ' m')}
+      <div class="row"><label>Densidade <span id="nDv">${Math.round(T.nature.density * 100)}%</span></label><input type="range" id="nD" min="0.1" max="1" step="0.05" value="${T.nature.density}"></div>
+      <div class="help"><span class="badge">Arraste</span> para plantar · <span class="badge">Shift</span> + arraste apaga as peças desse tipo · <span class="badge">[ ]</span> tamanho<br>As peças desviam de construções, água e caminhos e assentam no relevo.</div>`;
+    if (t === 'style') { const f = T.style.from ? store.find(T.style.from) : null;
+      el.innerHTML = `<h3>Copiar estilo</h3>
+      ${f ? `<div class="row"><label>Estilo copiado</label><div class="inl"><i class="sw big" style="background:${f.color}"></i><span>${esc(f.name || 'forma')} · ${f.material}</span></div></div>` : `<div class="empty">Clique numa forma para copiar o material, a cor, a variação, o desgaste e o brilho dela.</div>`}
+      <div class="help">Depois, cada clique pinta outra forma com esse estilo · <span class="badge">Alt</span> + clique copia de outra forma · botão direito ou <span class="badge">Esc</span> esvazia</div>`; }
+    el.querySelectorAll<HTMLElement>('#pKind [data-k]').forEach(b => (b.onclick = () => { T.path.kind = b.dataset.k as PathKind; renderToolOpts(); }));
+    el.querySelectorAll<HTMLElement>('#pPre [data-w]').forEach(b => (b.onclick = () => { T.path.width = +b.dataset.w!; if (T.path.width >= 5) T.path.kind = 'asphalt'; renderToolOpts(); }));
+    el.querySelectorAll<HTMLElement>('#nSet [data-i]').forEach(b => (b.onclick = () => { T.nature.set = +b.dataset.i!; renderToolOpts(); }));
+    const bind = (id: string, set: (x: number) => void, fmt: (x: number) => string) => { const i = document.getElementById(id) as HTMLInputElement | null; if (i) i.oninput = () => { set(+i.value); $(id + 'v').textContent = fmt(+i.value); plan.redraw(); }; };
+    const m = (u: string, d = 1) => (x: number) => x.toFixed(d).replace('.', ',') + u;
+    bind('pW', x => (T.path.width = x), m(' m'));
+    bind('fGap', x => (T.fence.gap = x), m(' m'));
+    bind('nR', x => (T.nature.radius = x), m(' m'));
+    bind('nD', x => (T.nature.density = x), x => Math.round(x * 100) + '%');
+    const fs = document.getElementById('fSet') as HTMLSelectElement | null;
+    if (fs) fs.onchange = () => { T.fence.set = +fs.value; T.fence.gap = ALONG_SETS[T.fence.set].gap; renderToolOpts(); };
+  };
+  plan.onToolState = () => renderProps();
   const renderSculpt = () => {
     const el = $('props'), b = store.brush, has = terrains().length > 0;
     el.innerHTML = `<h3>Esculpir terreno</h3>
@@ -435,6 +462,7 @@ export function mountApp(root: HTMLElement, store: Store) {
   });
   const renderProps = () => {
     if (plan.tool === 'sculpt') return renderSculpt();
+    if (plan.tool === 'path' || plan.tool === 'fence' || plan.tool === 'nature' || plan.tool === 'style') return renderToolOpts();
     if (store.selectedOpening) return renderOpening();
     const el = $('props'), list = store.selectedShapes, s = list[0];
     if (!s) {
@@ -705,6 +733,7 @@ export function mountApp(root: HTMLElement, store: Store) {
     if (k === 'b') $('bLib').click();
     if (k === 'k') $('bWalk').click();
     if (k === 'e') againstUI();
+    if ((k === '[' || k === ']') && plan.tool === 'nature') { const n = store.tools.nature; n.radius = Math.max(1, Math.min(20, n.radius + (k === ']' ? 0.5 : -0.5))); plan.redraw(); renderToolOpts(); return; }
     if (k === '[' || k === ']') { store.brush.radius = Math.max(0.5, Math.min(20, store.brush.radius + (k === ']' ? 0.5 : -0.5))); plan.redraw(); if (plan.tool === 'sculpt') renderSculpt(); toast(`Pincel ${store.brush.radius.toFixed(1)} m`); }
     if (k === 'pageup' || k === 'pagedown') {
       e.preventDefault();

@@ -29,6 +29,10 @@ npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 - **Móveis de casa**: sofá, rack com TV, guarda-roupa, bancada de cozinha, geladeira, vaso sanitário, pia, box com chuveiro, tapete e vaso com planta.
 - **Telhado automático**: selecione as paredes da casa e um clique cria o telhado de duas águas com beiral, no sentido certo, mesmo com a casa girada.
 - **Escada entre andares**: em *Planta → Escada até o andar de cima*, escolha o sentido e clique onde ela fica. A altura e os degraus (~18 cm) são calculados, e o vão abre na laje de cima. No modo caminhar dá para subir.
+- **Caminho / estrada (U)**: clique ponto a ponto. Escolha o tipo (pedra, terra, areia, asfalto, deck, grama) e a largura, ou use os atalhos Trilha, Calçada, Rua e Avenida. Sobre o terreno, vira pintura do solo.
+- **Cerca, muro ou fileira (Q)**: clique ponto a ponto para colocar cerca, muro de pedra, postes, árvores, arbustos ou tochas seguindo o traçado.
+- **Pincel de natureza (N)**: arraste para plantar floresta, bosque, arbustos ou pedras. As peças desviam das construções. Shift + arraste apaga, e [ ] muda o tamanho.
+- **Copiar estilo (I)**: clique numa forma para copiar material e cor, depois clique nas outras para pintar.
 - **Guarda-corpo e forro**: a escada põe guarda-corpo nos lados abertos do vão (nunca na chegada nem onde já há parede). *Planta → Criar forro* fecha o alto de cada cômodo, com o vão da escada.
 - **Modelo Sobrado**: casa de 2 andares com sala, cozinha, lavabo, escada, hall, suíte, quarto, banheiro, laje e telhado.
 - **Detectar cômodos**: desenhe as paredes como quiser (com divisórias) e um clique cria o piso de cada cômodo, com nome e área. Ao desenhar uma divisória, a ponta encaixa no meio da parede existente (em "T").

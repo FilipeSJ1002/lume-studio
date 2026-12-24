@@ -3,6 +3,7 @@ import { type Scene, type Shape, emptyScene, clone, normalizeScene, levelOf, fin
 import { type Command, apply, exportScene } from './commands';
 import type { Vec2 } from './geometry';
 import type { SculptMode, PaintLayer } from './terrain';
+import type { PathKind } from './tool-sets';
 import { worldPoints } from './scene';
 
 export interface Settings { grid: boolean; snap: boolean; smart: boolean; gridStep: number; dims: boolean }
@@ -22,6 +23,8 @@ export class Store {
   openingSel: string | null = null;
   /** Pincel de terreno (ferramenta Esculpir). */
   brush: { radius: number; strength: number; mode: SculptMode; paint: PaintLayer | null } = { radius: 3, strength: 0.5, mode: 'raise', paint: null };
+  /** Opções das ferramentas de caminho, cerca, pincel de natureza e conta-gotas. */
+  tools = { path: { width: 1.4, kind: 'stone' as PathKind }, fence: { set: 0, gap: 4 }, nature: { set: 0, radius: 4, density: 0.6 }, style: { from: null as string | null } };
   /** Formas criadas pelo último exec (peças, cópias, desenhos). */
   lastCreated: string[] = [];
   /** Andar onde se desenha agora. */

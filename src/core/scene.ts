@@ -62,6 +62,8 @@ export interface Shape {
   group: string;
   /** Terreno com relevo (grade de alturas); null para formas comuns. */
   terrain: TerrainGrid | null;
+  /** Peça da biblioteca de onde a forma veio (ex.: 'tree'), para o pincel de natureza achar e apagar. */
+  prefab?: string;
 }
 
 export type Profile = 'flat' | 'stairs' | 'ramp' | 'roof' | 'cone' | 'dome' | 'sphere';

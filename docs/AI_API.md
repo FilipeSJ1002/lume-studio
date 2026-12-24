@@ -44,6 +44,10 @@ então o que um humano faz com o mouse uma IA consegue fazer por texto, e vice-v
 | `roof` | `ids, overhang?, slope?, ...estilo` | Telhado de duas águas sobre o maior contorno fechado (paredes da casa); beiral padrão 0,4 m, inclinação 30° |
 | `paint` | `id, layer, at? \| points?, radius?, amount?` | Pinta o solo do terreno: `dirt` (terra/caminho), `sand`, `rock`, `grass`, `snow`; `erase` apaga. `points` pinta um caminho |
 | `scatter` | `prefabs, count, on? \| area?, spacing?, seed?` | Espalha peças ao acaso (floresta, pedras), desviando de casas, água e caminhos |
+| `path` | `points, width?, kind?, closed?` | Caminho/estrada: sobre terreno pinta o solo (terra, areia, pedra, grama); fora dele cria uma faixa de piso (asfalto, deck...) |
+| `brush` | `points, prefabs, radius?, density?, spacing?, seed?` | Pincel de natureza: espalha peças numa faixa em volta do traço, desviando de construções |
+| `erase` | `points, radius?, prefabs?` | Apaga peças da biblioteca (árvores, pedras...) perto do traço |
+| `copyStyle` | `from, ids` | Copia material, cor, variação, desgaste e brilho |
 | `stairs` | `at, dir?, width?, level?, to?, riser?, tread?, cut?` | Escada até o andar de cima: altura exata, degraus de ~18 × 28 cm, `dir` 0/90/180/270 = sentido de subida; abre o vão nas lajes do andar de cima e põe guarda-corpo (`railing: false` desliga) |
 | `ceiling` | `level?, color?, material?, height?` | Forro no alto das paredes de cada cômodo do andar, com o vão das escadas que sobem dali |
 | `rooms` | `level?, material?, names?` | Acha os cômodos fechados pelas paredes do andar (divisórias em T ou cruzadas contam) e cria um piso com nome e área em cada um; rodar de novo não duplica |

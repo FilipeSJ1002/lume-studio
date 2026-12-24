@@ -8,6 +8,7 @@ import { type TerrainGrid, type SculptMode, SCULPT_MODES, createGrid, sculpt as 
 import { findPrefab, PREFABS } from './prefabs';
 import { detectRooms } from './rooms';
 import { recognize, type RecognizeOptions } from './recognize';
+import { PATH_KINDS, type PathKind } from './tool-sets';
 
 export type XY = [number, number] | Vec2;
 const P = (a: XY): Vec2 => (Array.isArray(a) ? v(a[0], a[1]) : v(a.x, a.y));
@@ -45,7 +46,11 @@ export type Command =
   | { cmd: 'ungroup'; ids: string[] }
   | ({ cmd: 'roof'; ids: string[]; overhang?: number; slope?: number } & StyleProps)
   | { cmd: 'paint'; id: string; layer: PaintLayer; at?: XY; points?: XY[]; radius?: number; amount?: number }
-  | { cmd: 'scatter'; prefabs: string[]; count: number; on?: string; area?: [number, number, number, number]; seed?: number; spacing?: number; scaleMin?: number; scaleMax?: number; level?: string }
+  | { cmd: 'path'; points: XY[]; width?: number; kind?: PathKind; closed?: boolean; level?: string; name?: string }
+  | { cmd: 'brush'; points: XY[]; prefabs: string[]; radius?: number; density?: number; spacing?: number; seed?: number; level?: string }
+  | { cmd: 'erase'; points: XY[]; radius?: number; prefabs?: string[]; level?: string }
+  | { cmd: 'copyStyle'; from: string; ids: string[] }
+  | { cmd: 'scatter'; prefabs: string[]; count: number; on?: string; area?: [number, number, number, number]; path?: XY[]; radius?: number; seed?: number; spacing?: number; scaleMin?: number; scaleMax?: number; level?: string }
   | { cmd: 'place'; prefab?: string; shapes?: Shape[]; at?: XY; rotation?: number; scale?: number; group?: boolean | 'keep'; level?: string; onTop?: boolean; carve?: boolean; against?: boolean | number }
   | { cmd: 'along'; prefab: string; path?: string; points?: XY[]; spacing?: number; sides?: 'center' | 'both' | 'left' | 'right'; offset?: number; align?: boolean; level?: string }
   | ({ cmd: 'floor'; ids: string[] } & StyleProps)
@@ -94,6 +99,13 @@ export interface ExecContext {
 const isSlab = (s: Shape) => s.closed && s.mode === 'solid' && s.profile === 'flat' && !s.terrain && s.elevation < 0.5 && s.kind === 'poly';
 
 /** Footprints das escadas/rampas de outros andares que chegam ao andar `lv` (para não cobrir o vão). */
+/** O ponto fica a menos de R do traço (ou do ponto único)? */
+function nearPath(p: Vec2, pts: Vec2[], R: number) {
+  if (pts.length === 1) return dist(p, pts[0]) < R;
+  for (let i = 1; i < pts.length; i++) if (segDist(p, pts[i - 1], pts[i]) < R) return true;
+  return false;
+}
+
 function stairHoles(scene: Scene, lv: string): Vec2[][] {
   const L = scene.levels.find(l => l.id === lv); if (!L) return [];
   return scene.shapes.filter(s => (s.profile === 'stairs' || s.profile === 'ramp') && s.level !== lv && s.closed)
@@ -350,6 +362,7 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
         if (!def) throw new Error(`peça desconhecida: ${c.prefab} (use ${PREFABS.map(p => p.id).join(', ')})`);
         for (const pc of def.commands) apply(scene, pc, sub);
         made.push(...sub.created!.map(find));
+        made.forEach(s => (s.prefab = def.id));
       } else if (Array.isArray(c.shapes) && c.shapes.length) {
         const regroup = new Map<string, string>();
         for (const raw of normalizeScene({ shapes: clone(c.shapes), levels: scene.levels }).shapes) {
@@ -394,13 +407,18 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       if (!names.length) throw new Error('scatter precisa de prefabs: ["pine", "tree", ...]');
       names.forEach(n => { if (!findPrefab(n)) throw new Error(`peça desconhecida: ${n}`); });
       if (!(Number.isInteger(c.count) && c.count >= 1 && c.count <= 400)) throw new Error('count deve ser inteiro entre 1 e 400');
-      let region: Vec2[], level = c.level ?? ctx.level, host: Shape | null = null;
+      let region: Vec2[], level = c.level ?? ctx.level, host: Shape | null = null, inside: ((p: Vec2) => boolean) | null = null;
       if (c.on) {
         host = find(c.on);
         if (!host.closed) throw new Error('scatter on: precisa de forma fechada (terreno, gramado...)');
         region = outline(host, 12); level = host.level;
       } else if (c.area) { const [x, y, w, h] = c.area; region = [v(x, y), v(x + w, y), v(x + w, y + h), v(x, y + h)]; }
-      else throw new Error('scatter precisa de on (id) ou area [x, y, w, h]');
+      else if (c.path?.length) { // faixa em volta de um traço (pincel)
+        const R = c.radius ?? 4, ps = c.path.map(P);
+        const xs0 = ps.map(p => p.x), ys0 = ps.map(p => p.y), [ax, bx, ay, by] = [Math.min(...xs0) - R, Math.max(...xs0) + R, Math.min(...ys0) - R, Math.max(...ys0) + R];
+        region = [v(ax, ay), v(bx, ay), v(bx, by), v(ax, by)];
+        inside = p => nearPath(p, ps, R);
+      } else throw new Error('scatter precisa de on (id), area [x, y, w, h] ou path');
       const lv = level ?? scene.levels[0].id, spacing = c.spacing ?? 1.6;
       const smin = c.scaleMin ?? 0.8, smax = c.scaleMax ?? 1.25;
       if (!(smin > 0 && smax >= smin)) throw new Error('scaleMin/scaleMax inválidos');
@@ -428,7 +446,7 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       const pts: Vec2[] = [];
       for (let tries = 0; pts.length < c.count && tries < c.count * 40; tries++) {
         const p = v(x0 + rnd() * dw, y0 + rnd() * dh);
-        if (!pointInPoly(p, region) || blocked(p) || pts.some(q => Math.hypot(q.x - p.x, q.y - p.y) < spacing)) continue;
+        if (!(inside ? inside(p) : pointInPoly(p, region)) || blocked(p) || pts.some(q => Math.hypot(q.x - p.x, q.y - p.y) < spacing)) continue;
         pts.push(p);
       }
       if (!pts.length) throw new Error('não coube nenhuma peça (área ocupada ou spacing grande demais)');
@@ -438,6 +456,65 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
         first ??= id;
       }
       return first;
+    }
+    case 'path': {
+      // caminho/estrada: sobre um terreno vira pintura do solo; fora dele, uma faixa de piso com a largura dada
+      const pts = (c.points ?? []).map(P);
+      if (pts.length < 2) throw new Error('path precisa de pelo menos 2 pontos');
+      const W = c.width ?? 1.4, kind = c.kind ?? 'stone', K = PATH_KINDS[kind];
+      if (!K) throw new Error(`kind inválido (use ${Object.keys(PATH_KINDS).join(', ')})`);
+      if (!(W >= 0.3 && W <= 30)) throw new Error('width deve estar entre 0,3 e 30 m');
+      const lv = c.level ?? ctx.level ?? scene.levels[0].id;
+      // sobre o terreno se a maior parte do traçado (amostrado a cada ~0,5 m) estiver nele
+      const samples: Vec2[] = [pts[0]];
+      for (let i = 1; i < pts.length; i++) { const n = Math.max(1, Math.ceil(dist(pts[i - 1], pts[i]) / 0.5)); for (let k = 1; k <= n; k++) samples.push(lerp(pts[i - 1], pts[i], k / n)); }
+      const terr = scene.shapes.filter(s => s.level === lv && s.terrain).map(s => { const o = outline(s, 4); return { s, k: samples.filter(p => pointInPoly(p, o)).length }; })
+        .sort((a, b) => b.k - a.k).find(x => x.k >= samples.length * 0.5)?.s;
+      if (terr && K.paint) {
+        apply(scene, { cmd: 'paint', id: terr.id, layer: K.paint, points: pts.map(p => [p.x, p.y] as XY), radius: W / 2, amount: 1 }, ctx);
+        return terr.id;
+      }
+      const ground = terr ? Math.max(...pts.map(p => topAt(terr, p))) : 0;
+      return apply(scene, { cmd: 'wall', points: pts.map(p => [p.x, p.y] as XY), closed: !!c.closed, level: lv, thickness: W, height: K.height,
+        elevation: ground, material: K.material, color: K.color, variation: 0.45, name: c.name ?? 'caminho' } as Command, ctx);
+    }
+    case 'brush': {
+      // pincel de natureza: espalha peças numa faixa em volta do traço, sem encostar umas nas outras
+      const pts = (c.points ?? []).map(P);
+      if (!pts.length) throw new Error('brush precisa de points');
+      const R = c.radius ?? 4, spacing = c.spacing ?? 2.2, dens = c.density ?? 0.6;
+      if (!(R >= 0.5 && R <= 30)) throw new Error('radius deve estar entre 0,5 e 30 m');
+      if (!(dens > 0 && dens <= 1)) throw new Error('density deve estar entre 0 e 1');
+      let len = 0; for (let i = 1; i < pts.length; i++) len += dist(pts[i - 1], pts[i]);
+      const area = len * 2 * R + Math.PI * R * R;
+      const count = Math.max(1, Math.min(400, Math.round((area / (spacing * spacing)) * dens * 0.75)));
+      return apply(scene, { cmd: 'scatter', prefabs: c.prefabs, count, path: pts.map(p => [p.x, p.y] as XY), radius: R, spacing, seed: c.seed ?? 1, level: c.level }, ctx);
+    }
+    case 'erase': {
+      // borracha de peças: apaga as peças da biblioteca (árvores, pedras...) cujo centro fica perto do traço
+      const pts = (c.points ?? []).map(P), R = c.radius ?? 3, lv = c.level ?? ctx.level ?? scene.levels[0].id;
+      if (!pts.length) throw new Error('erase precisa de points');
+      const groups = new Map<string, Shape[]>();
+      for (const s of scene.shapes) if (s.level === lv && s.prefab && (!c.prefabs || c.prefabs.includes(s.prefab))) {
+        const k = s.group || s.id; groups.set(k, [...(groups.get(k) ?? []), s]);
+      }
+      const gone = new Set<string>();
+      for (const list of groups.values()) {
+        const cx = list.reduce((t, s) => t + s.x, 0) / list.length, cy = list.reduce((t, s) => t + s.y, 0) / list.length;
+        if (nearPath(v(cx, cy), pts, R)) list.forEach(s => gone.add(s.id));
+      }
+      if (!gone.size) throw new Error('nenhuma peça para apagar aqui');
+      scene.shapes = scene.shapes.filter(s => !gone.has(s.id));
+      return null;
+    }
+    case 'copyStyle': {
+      // conta-gotas: copia material, cor, variação, desgaste e brilho de uma forma para outras
+      const src = find(c.from), ids = uniq(c.ids).map(find);
+      for (const s of ids) {
+        if (s.terrain || s === src) continue;
+        s.material = src.material; s.color = src.color; s.variation = src.variation; s.wear = src.wear; s.glow = src.glow;
+      }
+      return ids[0]?.id ?? src.id;
     }
     case 'along': {
       // peças ao longo de um caminho (linha desenhada ou lista de pontos): cerca, postes, árvores na rua

@@ -1,4 +1,5 @@
 /** Editor 2D (vista de planta): desenhar, selecionar e editar pontos. Só lê o Store e envia comandos. */
+import { ALONG_SETS, SCATTER_SETS } from '../core/tool-sets';
 import { type Vec2, v, add, sub, mul, dist, segDist, pointInPoly, quad, snapTo, lerp, centroid, signedArea } from '../core/geometry';
 import type { Store, PointRef } from '../core/store';
 import { textureFor } from '../view3d/materials';
@@ -9,7 +10,9 @@ import {
   type Shape, type Opening, toLocal, levelOf, outline, isWall, openingPlacement, OPENING_DEFAULTS, worldPoints, segmentCount, ctrlWorld, segmentMid, segmentLength, toWorld, bounds, roomArea,
 } from '../core/scene';
 
-export type Tool = 'select' | 'pencil' | 'rect' | 'circle' | 'wall' | 'door' | 'window' | 'sculpt' | 'measure' | 'pan';
+export type Tool = 'select' | 'pencil' | 'rect' | 'circle' | 'wall' | 'path' | 'fence' | 'nature' | 'style' | 'door' | 'window' | 'sculpt' | 'measure' | 'pan';
+/** Ferramentas de clicar ponto a ponto (terminam com duplo clique, Enter ou botão direito). */
+const LINE_TOOLS: readonly Tool[] = ['wall', 'path', 'fence'];
 type Handle = { kind: 'vert' | 'mid' | 'radius'; i: number; p: Vec2 };
 type Drag =
   | { type: 'pan'; sx: number; sy: number; vx: number; vy: number }
@@ -32,6 +35,9 @@ export class PlanEditor {
   private ctx: CanvasRenderingContext2D;
   private stroke: Vec2[] | null = null;
   private wallPts: Vec2[] | null = null;
+  /** Avisado quando o estado de uma ferramenta muda sem passar pela cena (ex.: estilo copiado). */
+  onToolState: () => void = () => {};
+  private natureStroke: { pts: Vec2[]; erase: boolean } | null = null;
   private drag: Drag | null = null;
   private hover: string | null = null;
   private hoverKey: string | null = null;
@@ -113,7 +119,7 @@ export class PlanEditor {
   }
   /** Parede editável mais próxima do ponto (para inserir porta/janela). */
   private wallAt(p: Vec2) {
-    return [...this.store.scene.shapes].reverse().find(s => isWall(s) && this.store.editable2D(s) && this.hit(s, p)) ?? null;
+    return [...this.store.scene.shapes].reverse().find(s => isWall(s) && s.height >= 0.5 && this.store.editable2D(s) && this.hit(s, p)) ?? null;
   }
 
   /** Alça mais próxima entre todas as formas selecionadas. */
@@ -159,12 +165,21 @@ export class PlanEditor {
       c.setPointerCapture(e.pointerId);
       const p = this.evWorld(e), ctrl = e.ctrlKey || e.metaKey;
       const tool = this.spaceDown || e.button === 1 ? 'pan' : this.tool;
-      if (e.button === 2 && this.tool === 'wall') return this.finishWall();
+      if (e.button === 2 && LINE_TOOLS.includes(this.tool)) return this.finishWall();
+      if (e.button === 2 && this.tool === 'style' && st.tools.style.from) { st.tools.style.from = null; this.onToast('Conta-gotas vazio: clique numa forma para copiar o estilo'); this.onToolState(); return this.redraw(); }
       if (e.button === 2) { if (this.placing) { this.placing = null; this.redraw(); } return; }
       if (this.placing && e.button === 0) { const pl = this.placing; this.placing = null; pl.onPlace(this.snap(p)); return this.redraw(); }
       if (tool === 'pan') { this.drag = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: this.view.x, vy: this.view.y }; return; }
       if (tool === 'pencil') { this.stroke = [p]; return; }
-      if (tool === 'wall') {
+      if (tool === 'nature') { this.natureStroke = { pts: [p], erase: e.shiftKey }; return this.redraw(); }
+      if (tool === 'style') {
+        const s = this.shapeAt(p), o = st.tools.style;
+        if (!s) return this.onToast(o.from ? 'Clique numa forma para pintar com o estilo copiado' : 'Clique numa forma para copiar o estilo dela');
+        if (!o.from || e.altKey || !st.find(o.from)) { o.from = s.id; this.onToast(`Estilo copiado de "${s.name || 'forma'}" · clique nas formas para aplicar (Alt+clique copia outro)`); this.onToolState(); return this.redraw(); }
+        try { st.exec({ cmd: 'copyStyle', from: o.from, ids: [s.id] }); this.onToast('Estilo aplicado'); } catch (err) { this.onToast((err as Error).message); }
+        return;
+      }
+      if (LINE_TOOLS.includes(tool)) {
         const q = this.snapOrVertex(p);
         if (!this.wallPts) this.wallPts = [q];
         else if (dist(q, this.wallPts[0]) < 0.3 && this.wallPts.length > 2) return this.finishWall(true);
@@ -217,10 +232,11 @@ export class PlanEditor {
     c.addEventListener('pointermove', e => {
       const p = this.evWorld(e); this.mouse = p; this.onCursor(p);
       if (this.stroke) { this.stroke.push(p); return this.redraw(); }
+      if (this.natureStroke) { const n = this.natureStroke, l = n.pts[n.pts.length - 1]; if (dist(l, p) > 0.4) n.pts.push(p); return this.redraw(); }
       if (this.wallPts) return this.redraw();
       const d = this.drag;
       if (!d) {
-        if (this.placing || this.tool === 'door' || this.tool === 'window' || this.tool === 'sculpt' || this.tool === 'wall' || this.tool === 'measure') return this.redraw();
+        if (this.placing || ['door', 'window', 'sculpt', 'measure', 'nature', 'style', ...LINE_TOOLS].includes(this.tool)) return this.redraw();
         if (this.tool === 'select') {
           const hh = this.handleAtAny(p), s = this.shapeAt(p);
           c.style.cursor = hh ? (hh.h.kind === 'mid' ? 'grab' : 'move') : s ? 'pointer' : 'default';
@@ -264,6 +280,15 @@ export class PlanEditor {
       } catch (err) { this.onToast(String((err as Error).message)); }
     });
     c.addEventListener('pointerup', () => {
+      if (this.natureStroke) {
+        const n = this.natureStroke, o = st.tools.nature, set = SCATTER_SETS[o.set] ?? SCATTER_SETS[0]; this.natureStroke = null;
+        const points = n.pts.map(p => [p.x, p.y] as [number, number]);
+        try {
+          if (n.erase) { st.exec({ cmd: 'erase', points, radius: o.radius, prefabs: [...new Set(set.prefabs)] }); this.onToast('Peças apagadas'); }
+          else { st.exec({ cmd: 'brush', points, prefabs: set.prefabs, radius: o.radius, density: o.density, spacing: set.spacing, seed: Math.floor(Math.random() * 1e6) }); this.onToast(`${st.lastCreated.length ? new Set(st.scene.shapes.filter(s => st.lastCreated.includes(s.id)).map(s => s.group || s.id)).size : 0} peça(s) plantada(s)`); }
+        } catch (err) { this.onToast((err as Error).message); }
+        return this.redraw();
+      }
       if (this.stroke) {
         const raw = this.stroke; this.stroke = null;
         const [id] = st.exec({ cmd: 'sketch', points: raw.map(p => [p.x, p.y]) });
@@ -298,7 +323,7 @@ export class PlanEditor {
       this.redraw();
     });
     c.addEventListener('dblclick', e => {
-      if (this.tool === 'wall') return this.finishWall();
+      if (LINE_TOOLS.includes(this.tool)) return this.finishWall();
       const s = st.selected; if (this.tool !== 'select' || !s || s.kind !== 'poly') return;
       const p = this.evWorld(e), h = this.handleAt(s, p);
       try {
@@ -326,16 +351,30 @@ export class PlanEditor {
       if (e.key === 'Escape' && this.wallPts) { this.wallPts = null; this.redraw(); }
       if (e.key === 'Escape' && this.tape) { this.tape = null; this.redraw(); }
       if (e.key === 'Escape' && this.placing) { this.placing = null; this.redraw(); }
+      if (e.key === 'Escape' && this.tool === 'style') { this.store.tools.style.from = null; this.redraw(); }
     });
     addEventListener('keyup', e => { if (e.key === ' ') { this.spaceDown = false; this.updateCursor(); } });
   }
 
   private finishWall(closed = false) {
     const pts = this.wallPts; this.wallPts = null;
-    if (pts && pts.length >= 2) {
-      const [id] = this.store.exec({ cmd: 'wall', points: pts.map(p => [p.x, p.y]), closed });
-      this.store.select(id); this.onToast(closed ? 'Cômodo criado' : 'Parede criada');
-    }
+    if (pts && pts.length >= 2) try {
+      const points = pts.map(p => [p.x, p.y] as [number, number]), T = this.store.tools;
+      if (this.tool === 'path') {
+        const [id] = this.store.exec({ cmd: 'path', points, closed, width: T.path.width, kind: T.path.kind });
+        const s = id ? this.store.find(id) : null;
+        if (s && !s.terrain) this.store.select(id);
+        this.onToast(s?.terrain ? 'Caminho pintado no terreno' : 'Caminho criado');
+      } else if (this.tool === 'fence') {
+        const set = ALONG_SETS[T.fence.set] ?? ALONG_SETS[0];
+        if (closed) points.push(points[0]);
+        this.store.exec({ cmd: 'along', prefab: set.prefab, points, spacing: T.fence.gap, sides: set.sides });
+        this.onToast(`${set.name}: ${new Set(this.store.scene.shapes.filter(s => this.store.lastCreated.includes(s.id)).map(s => s.group || s.id)).size} peça(s)`);
+      } else {
+        const [id] = this.store.exec({ cmd: 'wall', points, closed });
+        this.store.select(id); this.onToast(closed ? 'Cômodo criado' : 'Parede criada');
+      }
+    } catch (err) { this.onToast((err as Error).message); }
     this.redraw();
   }
 
@@ -399,6 +438,11 @@ export class PlanEditor {
       const r = dist(d.a, d.b);
       this.drawGhost(Array.from({ length: 48 }, (_, i) => add(d.a, v(Math.cos(i / 48 * 6.283) * r, Math.sin(i / 48 * 6.283) * r))), true, `r ${r.toFixed(2)} m`);
     }
+    if (this.wallPts && this.tool === 'path') { // faixa com a largura do caminho
+      const pts = [...this.wallPts, this.snapOrVertex(this.mouse)];
+      ctx.strokeStyle = 'rgba(61,220,132,.22)'; ctx.lineWidth = Math.max(2, this.store.tools.path.width * this.view.z); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      ctx.beginPath(); pts.forEach((p, i) => { const q = this.toScreen(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.stroke(); ctx.lineCap = 'butt';
+    }
     if (this.wallPts) {
       const q = this.snapOrVertex(this.mouse), pts = [...this.wallPts, q], last = this.wallPts[this.wallPts.length - 1];
       this.drawGhost(pts, false, `${dist(last, q).toFixed(2)} m`);
@@ -424,7 +468,21 @@ export class PlanEditor {
       for (const s of [-1, 1]) ctx.lineTo(B.x - Math.cos(ang + s * 0.5) * 10, B.y - Math.sin(ang + s * 0.5) * 10), ctx.moveTo(B.x, B.y);
       ctx.stroke();
     }
-    if (this.tool === 'wall' && !d) { // onde o próximo ponto vai cair (canto ou encosto em parede)
+    if (this.tool === 'nature') { // pincel: círculo e o traço em andamento
+      const r = this.store.tools.nature.radius * this.view.z, n = this.natureStroke, er = n?.erase;
+      ctx.strokeStyle = er ? '#ff6b6b' : ACCENT; ctx.lineWidth = 1.5;
+      const q = this.toScreen(this.mouse); ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, Math.PI * 2); ctx.stroke();
+      if (n && n.pts.length) {
+        ctx.strokeStyle = er ? 'rgba(255,107,107,.18)' : 'rgba(61,220,132,.18)'; ctx.lineWidth = r * 2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.beginPath(); n.pts.forEach((p, i) => { const s = this.toScreen(p); i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y); }); if (n.pts.length === 1) ctx.lineTo(q.x + 0.1, q.y); ctx.stroke(); ctx.lineCap = 'butt';
+      }
+    }
+    if (this.tool === 'style') { // forma de onde o estilo foi copiado, e a que vai receber
+      const from = this.store.tools.style.from ? this.store.find(this.store.tools.style.from) : null, h = this.shapeAt(this.mouse);
+      if (from) { ctx.setLineDash([5, 4]); ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 2; this.tracePath(from); ctx.stroke(); ctx.setLineDash([]); }
+      if (h && h !== from) { ctx.strokeStyle = from ? from.color : ACCENT; ctx.lineWidth = 3; this.tracePath(h); ctx.stroke(); }
+    }
+    if (LINE_TOOLS.includes(this.tool) && !d) { // onde o próximo ponto vai cair (canto ou encosto em parede)
       const raw = this.snap(this.mouse), q = this.snapOrVertex(this.mouse);
       if (dist(raw, q) > 1e-6) { const sq = this.toScreen(q); ctx.strokeStyle = ACCENT; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(sq.x, sq.y, 7, 0, Math.PI * 2); ctx.stroke(); }
     }
