@@ -2,7 +2,7 @@
  * Sistema de comandos: a única forma de alterar a cena.
  * A interface, a API para IA e (futuramente) a colaboração usam os mesmos comandos.
  */
-import { type Vec2, v, add, mul, dist, lerp, pointInPoly, segDist, offsetClosed, signedArea } from './geometry';
+import { type Vec2, v, add, mul, dist, lerp, pointInPoly, segDist, offsetClosed, signedArea, clipHalfPlane } from './geometry';
 import { type Scene, type Shape, type MaterialKind, type Profile, type Opening, type OpeningKind, MATERIALS, PROFILES, OPENING_DEFAULTS, isWall, findOpening, openingPlacement, createShape, toLocal, toWorld, worldPoints, clone, normalizeScene, bounds, outline, topAt, MATERIAL_COLORS } from './scene';
 import { type TerrainGrid, type SculptMode, SCULPT_MODES, createGrid, sculpt as sculptGrid, MAX_CELLS, gridPoint, paint as paintGrid, PAINT_IDS, PAINT_LAYERS, type PaintLayer } from './terrain';
 import { findPrefab, PREFABS } from './prefabs';
@@ -49,7 +49,8 @@ export type Command =
   | { cmd: 'place'; prefab?: string; shapes?: Shape[]; at?: XY; rotation?: number; scale?: number; group?: boolean | 'keep'; level?: string; onTop?: boolean; carve?: boolean; against?: boolean | number }
   | { cmd: 'along'; prefab: string; path?: string; points?: XY[]; spacing?: number; sides?: 'center' | 'both' | 'left' | 'right'; offset?: number; align?: boolean; level?: string }
   | ({ cmd: 'floor'; ids: string[] } & StyleProps)
-  | ({ cmd: 'rooms'; level?: string } & StyleProps)
+  | ({ cmd: 'rooms'; level?: string; names?: { at: XY; name: string; material?: MaterialKind; color?: string }[] } & StyleProps)
+  | { cmd: 'stairs'; at: XY; dir?: number; width?: number; level?: string; to?: string; riser?: number; tread?: number; cut?: boolean; name?: string }
   | { cmd: 'againstWall'; ids: string[]; gap?: number; maxDist?: number }
   | { cmd: 'array'; ids: string[]; count: number; dx?: number; dy?: number; rotate?: number }
   | { cmd: 'mirror'; ids: string[]; axis: 'x' | 'y'; about?: number }
@@ -88,6 +89,47 @@ export interface ExecContext {
 }
 
 /** Aplica um comando na cena (muta). Retorna o id afetado. */
+/** Laje ou piso de um andar: forma fechada, bloco plano, perto do nível do andar. */
+const isSlab = (s: Shape) => s.closed && s.mode === 'solid' && s.profile === 'flat' && !s.terrain && s.elevation < 0.5 && s.kind === 'poly';
+
+/** Footprints das escadas/rampas de outros andares que chegam ao andar `lv` (para não cobrir o vão). */
+function stairHoles(scene: Scene, lv: string): Vec2[][] {
+  const L = scene.levels.find(l => l.id === lv); if (!L) return [];
+  return scene.shapes.filter(s => (s.profile === 'stairs' || s.profile === 'ramp') && s.level !== lv && s.closed)
+    .filter(s => { const b = scene.levels.find(l => l.id === s.level); return !!b && Math.abs(b.elevation + s.elevation + s.height - L.elevation) < 0.35; })
+    .map(s => outline(s, 8));
+}
+
+/**
+ * Abre um vão retangular (o contorno da escada) numa laje: a laje vira até 4 pedaços em volta do vão,
+ * cortados pelos eixos da escada. Só corta se o vão encosta mesmo na laje.
+ */
+function cutHole(scene: Scene, slab: Shape, hole: Vec2[], ctx: ExecContext) {
+  const pts = outline(slab, 16);
+  if (!hole.some(p => pointInPoly(p, pts)) && !pts.some(p => pointInPoly(p, hole))) return;
+  const e1 = sub2(hole[1], hole[0]), e2 = sub2(hole[3], hole[0]), L1 = Math.hypot(e1.x, e1.y), L2 = Math.hypot(e2.x, e2.y);
+  const u = v(e1.x / L1, e1.y / L1), n = v(e2.x / L2, e2.y / L2), du = (p: Vec2) => p.x * u.x + p.y * u.y, dn = (p: Vec2) => p.x * n.x + p.y * n.y;
+  const u0 = du(hole[0]), u1 = u0 + L1, n0 = dn(hole[0]), n1 = n0 + L2;
+  const neg = (d: Vec2) => v(-d.x, -d.y);
+  const mid = clipHalfPlane(clipHalfPlane(pts, u, u0), neg(u), -u1);
+  const pieces = [
+    clipHalfPlane(pts, neg(u), -u0), clipHalfPlane(pts, u, u1),
+    clipHalfPlane(mid, neg(n), -n0), clipHalfPlane(mid, n, n1),
+  ].filter(p => p.length >= 3 && Math.abs(signedArea(p)) > 0.01);
+  const idx = scene.shapes.indexOf(slab); if (idx < 0) return;
+  scene.shapes.splice(idx, 1);
+  const biggest = Math.max(...pieces.map(p => Math.abs(signedArea(p)))), group = slab.group || 'g' + scene.nextId++;
+  for (const p of pieces) {
+    const s = clone(slab); s.id = 's' + scene.nextId++; s.rotation = 0; s.scale = 1; s.ctrl = [];
+    const c0 = v(p.reduce((t, q) => t + q.x, 0) / p.length, p.reduce((t, q) => t + q.y, 0) / p.length);
+    s.x = c0.x; s.y = c0.y; s.points = p.map(q => v(q.x - c0.x, q.y - c0.y)); s.ctrl = s.points.map(() => null);
+    s.room = slab.room && Math.abs(signedArea(p)) === biggest; // nome/área fica no pedaço maior (somando os irmãos)
+    s.group = group;
+    scene.shapes.splice(idx, 0, s); ctx.created?.push(s.id);
+  }
+}
+const sub2 = (a: Vec2, b: Vec2) => v(a.x - b.x, a.y - b.y);
+
 /**
  * Encosta um conjunto (móvel) na parede mais próxima: gira para que as costas (lado −y das peças)
  * fiquem viradas para a parede e desliza até a face dela. Devolve false se não há parede perto.
@@ -504,6 +546,26 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       sculptGrid(s.terrain, { at: c.at ? toLocal(s, P(c.at)) : v(0, 0), radius: c.at ? (c.radius ?? 3) / s.scale : 0, amount: c.amount, mode, target: c.target, seed: c.seed, size: c.size }, -s.height + 0.02);
       return s.id;
     }
+    case 'stairs': {
+      // escada que liga um andar ao de cima: altura exata, degraus confortáveis e vão aberto na laje
+      const lv = c.level ?? ctx.level ?? scene.levels[0].id, low = scene.levels.find(l => l.id === lv);
+      if (!low) throw new Error('andar não encontrado: ' + lv);
+      const up = c.to ? scene.levels.find(l => l.id === c.to) : [...scene.levels].filter(l => l.elevation > low.elevation + 0.5).sort((a, b) => a.elevation - b.elevation)[0];
+      if (!up) throw new Error('não há andar acima (crie um com addLevel)');
+      const gap = up.elevation - low.elevation;
+      if (!(gap > 0.5 && gap < 12)) throw new Error('distância entre os andares deve estar entre 0,5 e 12 m');
+      const riser = c.riser ?? 0.18, tread = c.tread ?? 0.28, W = c.width ?? 1;
+      if (!(riser >= 0.1 && riser <= 0.3 && tread >= 0.15 && tread <= 0.6 && W >= 0.5 && W <= 5)) throw new Error('riser 0,1–0,3, tread 0,15–0,6 e width 0,5–5 m');
+      const steps = Math.max(2, Math.round(gap / riser)), L = steps * tread, at = P(c.at);
+      const dir = (((Math.round((c.dir ?? 0) / 90) * 90) % 360) + 360) % 360, a = (dir * Math.PI) / 180;
+      const u = v(Math.cos(a), Math.sin(a)), n = v(-u.y, u.x);
+      const corner = (su: number, sn: number) => add(at, add(mul(u, (su * L) / 2), mul(n, (sn * W) / 2)));
+      const foot = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
+      const id = apply(scene, { cmd: 'add', shape: 'poly', closed: true, points: foot.map(p => [p.x, p.y] as XY), level: lv, height: gap, steps, dir,
+        profile: 'stairs', material: 'wood', color: '#8d6a48', variation: 0.4, name: c.name ?? 'escada' }, ctx)!;
+      if (c.cut !== false) for (const s of [...scene.shapes]) if (s.level === up.id && isSlab(s)) cutHole(scene, s, foot, ctx);
+      return id;
+    }
     case 'againstWall': {
       const src = uniq(c.ids).map(find);
       if (!src.length) throw new Error('againstWall precisa de ids');
@@ -524,6 +586,8 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
         return c0;
       };
       const base = Math.min(...walls.map(w => w.elevation));
+      // andar de cima: o piso fica sobre a laje
+      const slabTop = (p: Vec2) => Math.max(0, ...scene.shapes.filter(x => x.level === lv && isSlab(x) && !x.room && pointInPoly(p, outline(x, 12))).map(x => x.elevation + x.height));
       let n = scene.shapes.filter(s => s.level === lv && s.room).length, first: string | null = null;
       for (const f of faces.sort((a, b) => b.area - a.area)) {
         const p = inside(f.points);
@@ -533,13 +597,29 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
         if (Math.abs(signedArea(pts)) < 0.5) continue;
         const st: StyleProps = { material: 'wood', color: '#a8794e', variation: 0.5, height: 0.06, name: `Cômodo ${++n}`, ...pickStyle(c) };
         const id = apply(scene, { cmd: 'add', shape: 'poly', closed: true, points: pts.map(q => [q.x, q.y] as XY), ...st,
-          mode: 'solid', profile: 'flat', elevation: st.elevation ?? base, level: lv, rotation: 0, scale: 1, room: true }, ctx)!;
+          mode: 'solid', profile: 'flat', elevation: st.elevation ?? Math.max(base, slabTop(p)), level: lv, rotation: 0, scale: 1, room: true }, ctx)!;
         // contorno de paredes que já mostrava nome e área: passa a vez para o piso
         for (const w of walls) if (w.room && w.closed && pointInPoly(p, outline(w, 12))) { if (!st.name || /^Cômodo \d+$/.test(st.name)) find(id).name = w.name || find(id).name; w.room = false; }
         first ??= id;
       }
       if (!first) throw new Error('todos os cômodos já têm piso');
-      return first;
+      // piso de cima não tapa o vão da escada que sobe até aqui
+      const made = new Set(ctx.created ?? []);
+      for (const h of stairHoles(scene, lv)) for (const x of scene.shapes.filter(x => x.level === lv && isSlab(x) && (made.has(x.id) || !x.room))) cutHole(scene, x, h, ctx);
+      // nomes por posição: { at: [x, y], name: 'Sala', material?: 'tiles' }
+      for (const nm of c.names ?? []) {
+        const mine = (x: Shape) => (ctx.created ?? []).includes(x.id) && x.level === lv && isSlab(x) && /^Cômodo \d+$/.test(x.name); // pisos novos (e pedaços), ainda sem nome
+        const at = P(nm.at), r = scene.shapes.find(x => mine(x) && pointInPoly(at, outline(x, 12)))
+          ?? scene.shapes.find(x => x.level === lv && x.room && pointInPoly(at, outline(x, 12)));
+        if (!r) continue;
+        const group = scene.shapes.filter(x => mine(x) && x.name === r.name); // pedaços do mesmo piso (cortado pelo vão)
+        for (const x of new Set([r, ...group])) {
+          x.name = nm.name;
+          if (nm.material) { if (!MATERIALS.includes(nm.material)) throw new Error('material inválido: ' + nm.material); x.material = nm.material; x.color = nm.color ?? MATERIAL_COLORS[nm.material] ?? x.color; }
+          else if (nm.color) x.color = nm.color;
+        }
+      }
+      return scene.shapes.find(x => (ctx.created ?? []).includes(x.id) && x.room)?.id ?? first;
     }
     case 'floor': {
       // piso por dentro de cada cômodo de paredes fechado (ocupa a área útil, sem entrar nas paredes)

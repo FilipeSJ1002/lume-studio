@@ -45,7 +45,7 @@ export const API_SPEC = {
     group: { ids: '[id, ...] (2 ou mais): passam a ser selecionadas e movidas juntas' },
     ungroup: { ids: '[id, ...]: desfaz os grupos dessas formas' },
     againstWall: { ids: '[ids do móvel]', gap: 'folga até a parede (m, padrão 0,02)', maxDist: 'procura parede até (m, padrão 4)' },
-    rooms: { level: 'andar (padrão: o ativo)', material: 'material do piso (padrão wood)' },
+    rooms: { level: 'andar (padrão: o ativo)', material: 'material do piso (padrão wood)', names: '[{ at: [x,y], name: "Sala", material?: "tiles" }] dá nome/piso ao cômodo que contém o ponto' },
     floor: { ids: '[id das paredes fechadas]', material: 'wood (padrão), tiles, ceramic...', color: 'cor' },
     along: { prefab: 'peça (fence, lamp, tree, pine, torch...)', path: 'id de uma linha/forma (ou points [[x,y],...])', spacing: 'distância entre peças (m; cerca: 4)', sides: 'center | both | left | right', offset: 'afastamento lateral (m)', align: 'gira a peça na direção do caminho (padrão true)' },
     array: { ids: '[id, ...]', count: 'total de itens incluindo o original (2..200)', dx: 'passo em x (m)', dy: 'passo em y (m)', rotate: 'graus por cópia, girando em volta do centro do conjunto' },

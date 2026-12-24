@@ -134,6 +134,21 @@ export const baseY = (scene: Scene, s: Shape) => levelOf(scene, s).elevation + s
 /** Altura do topo da forma num ponto do mundo, relativa ao andar (considera o relevo do terreno). */
 export const topAt = (s: Shape, p: Vec2) => s.elevation + s.height + (s.terrain ? sampleLocal(s.terrain, toLocal(s, p)) : 0);
 
+/**
+ * Área útil de um cômodo (m²): contorno de paredes desconta meia parede; piso cortado por um vão
+ * de escada soma os pedaços irmãos (mesmo grupo e nome).
+ */
+export function roomArea(scene: Scene, s: Shape): number {
+  const one = (x: Shape) => {
+    const o = outline(x, 16); let A = 0, per = 0;
+    for (let i = 0; i < o.length; i++) { const a = o[i], b = o[(i + 1) % o.length]; A += a.x * b.y - b.x * a.y; per += Math.hypot(b.x - a.x, b.y - a.y); }
+    A = Math.abs(A) / 2; return Math.max(0, x.mode === 'walls' ? A - (per * x.thickness) / 2 : A);
+  };
+  let A = one(s);
+  if (s.group) for (const x of scene.shapes) if (x !== s && !x.room && x.group === s.group && x.level === s.level && x.name === s.name && x.closed && x.mode === 'solid') A += one(x);
+  return A;
+}
+
 export const DEFAULT_STYLE = { color: '#3ddc84', thickness: 0.15, height: 2.5, elevation: 0 };
 
 export interface ShapeInit {

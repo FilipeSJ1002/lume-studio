@@ -13,7 +13,7 @@ npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 ```
 
 ## O que já faz
-- **Modelos para começar** (painel inicial ou menu Abrir): Casa mobiliada, Vila no campo, Ilha com lago e Floresta com trilha. Um clique monta o mundo inteiro, pronto para editar e caminhar.
+- **Modelos para começar** (painel inicial ou menu Abrir): Casa mobiliada, Sobrado, Vila no campo, Ilha com lago e Floresta com trilha. Um clique monta o mundo inteiro, pronto para editar e caminhar.
 - **Lápis inteligente**: traço livre vira retas alinhadas (0°/45°/90°), fecha formas, reconhece círculos e gruda em cantos existentes.
 - **Paredes**: clique ponto a ponto; clique no primeiro ponto para fechar um cômodo.
 - **Seleção múltipla**: caixa de seleção (arrastar no vazio) e Ctrl+clique, no 2D e no 3D; edição em grupo no painel.
@@ -28,6 +28,8 @@ npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 - **Planta de casa**: marque qualquer piso ou cômodo como *Cômodo* e a planta mostra o nome e a área (m²). A peça *Casa 2 quartos* já vem com sala, cozinha, quartos, banheiro, portas e janelas, pronta para editar.
 - **Móveis de casa**: sofá, rack com TV, guarda-roupa, bancada de cozinha, geladeira, vaso sanitário, pia, box com chuveiro, tapete e vaso com planta.
 - **Telhado automático**: selecione as paredes da casa e um clique cria o telhado de duas águas com beiral, no sentido certo, mesmo com a casa girada.
+- **Escada entre andares**: em *Planta → Escada até o andar de cima*, escolha o sentido e clique onde ela fica. A altura e os degraus (~18 cm) são calculados, e o vão abre na laje de cima. No modo caminhar dá para subir.
+- **Modelo Sobrado**: casa de 2 andares com sala, cozinha, lavabo, escada, hall, suíte, quarto, banheiro, laje e telhado.
 - **Detectar cômodos**: desenhe as paredes como quiser (com divisórias) e um clique cria o piso de cada cômodo, com nome e área. Ao desenhar uma divisória, a ponta encaixa no meio da parede existente (em "T").
 - **Tipo de cômodo**: Sala, Quarto, Cozinha, Banheiro, Varanda... trocam o nome e o piso num clique; a barra de baixo soma a área útil da planta.
 - **Encostar na parede** (E): o móvel gira de costas para a parede mais próxima e encosta nela. Sofá, cama, armário, cozinha etc. soltos da biblioteca perto de uma parede já nascem encostados.

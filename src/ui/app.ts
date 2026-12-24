@@ -3,11 +3,11 @@ import './styles.css';
 import { icons } from './icons';
 import type { Store } from '../core/store';
 import type { Command } from '../core/commands';
-import { type Shape, type MaterialKind, type Profile, MATERIALS, MATERIAL_COLORS, profilesFor, levelOf, baseY, bounds, isWall, outline } from '../core/scene';
+import { type Shape, type MaterialKind, type Profile, MATERIALS, MATERIAL_COLORS, profilesFor, levelOf, baseY, bounds, isWall, roomArea } from '../core/scene';
 import { PREFAB_CATEGORIES } from '../core/prefabs';
 import { type SculptMode, type PaintLayer, SCULPT_MODES, PAINT_LAYERS } from '../core/terrain';
 import { type UserPrefab, builtinList, prefabShapes, packShapes, thumbnail, loadUserPrefabs, saveUserPrefabs } from './library';
-import { type Vec2, signedArea } from '../core/geometry';
+import type { Vec2 } from '../core/geometry';
 import { textureFor } from '../view3d/materials';
 import { PlanEditor, type Tool } from '../editor/plan-editor';
 import { Viewport3D } from '../view3d/viewport';
@@ -110,7 +110,7 @@ export function mountApp(root: HTMLElement, store: Store) {
     exportPlanPNG: (title?: string) => plan.exportPNG(title),
     /** PNG da vista 3D em alta resolução (Blob). */
     photo3D: () => view3d.photo(),
-    walk: { start: () => walk.start(), stop: () => walk.stop(), get active() { return walk.active; }, get position() { return walk.position; } },
+    walk: { start: () => walk.start(), stop: () => walk.stop(), get active() { return walk.active; }, get position() { return walk.position; }, goTo: (x: number, y: number, facing?: number, fromY?: number) => walk.goTo(x, y, facing, fromY) },
   });
 
   // ----- ferramentas e vista -----
@@ -170,11 +170,7 @@ export function mountApp(root: HTMLElement, store: Store) {
     $<HTMLButtonElement>('undo').disabled = !store.canUndo;
     $<HTMLButtonElement>('redo').disabled = !store.canRedo;
     const rooms = store.scene.shapes.filter(x => x.level === store.activeLevel && x.room && x.closed);
-    const area = rooms.reduce((t, r) => {
-      const o = outline(r, 16), A = Math.abs(signedArea(o));
-      let per = 0; o.forEach((p, i) => (per += Math.hypot(o[(i + 1) % o.length].x - p.x, o[(i + 1) % o.length].y - p.y)));
-      return t + Math.max(0, r.mode === 'walls' ? A - (per * r.thickness) / 2 : A); // mesma conta da etiqueta do cômodo
-    }, 0);
+    const area = rooms.reduce((t, r) => t + roomArea(store.scene, r), 0);
     $('stCount').textContent = `${store.scene.shapes.length} forma(s)` + (rooms.length ? ` · ${rooms.length} cômodo(s) · ${area.toFixed(1).replace('.', ',')} m² úteis` : '');
   };
   $('tGrid').onclick = () => store.setSetting('grid', !store.settings.grid);
@@ -419,6 +415,17 @@ export function mountApp(root: HTMLElement, store: Store) {
     { name: 'Lavanderia', material: 'tiles', color: '#d9d4c7' }, { name: 'Escritório', material: 'wood', color: '#8d6a48' },
     { name: 'Varanda', material: 'stone', color: '#a29b8f' }, { name: 'Garagem', material: 'concrete', color: '#9a9a96' },
   ];
+  let stairDir = 0;
+  const levelAbove = () => { const cur = store.level; return [...store.scene.levels].filter(l => l.elevation > cur.elevation + 0.5).sort((a, b) => a.elevation - b.elevation)[0] ?? null; };
+  const placeStairsUI = () => {
+    const up = levelAbove(); if (!up) return;
+    const gap = up.elevation - store.level.elevation, steps = Math.max(2, Math.round(gap / 0.18));
+    if ($('views').className === 'only3d') setView('split');
+    plan.placing = { L: steps * 0.28, W: 1, dir: stairDir, label: `escada · ${steps} degraus · ${(steps * 0.28).toFixed(2).replace('.', ',')} m`, onPlace: p => safe(() => {
+      const [id] = store.exec({ cmd: 'stairs', at: [p.x, p.y], dir: stairDir, to: up.id }); store.select(id); toast('Escada criada · vão aberto na laje de cima');
+    }) };
+    plan.redraw(); toast('Clique na planta onde a escada fica (Esc cancela)');
+  };
   const hasWalls = () => store.scene.shapes.some(x => x.level === store.activeLevel && isWall(x) && x.height >= 1 && !x.terrain);
   const detectRoomsUI = () => safe(() => {
     store.exec({ cmd: 'rooms' });
@@ -435,11 +442,18 @@ export function mountApp(root: HTMLElement, store: Store) {
         <span class="badge">W</span> clique ponto a ponto para levantar paredes. Duplo clique ou Enter termina.<br>
         <span class="badge">V</span> selecione para editar. Arraste no vazio para fazer uma caixa de seleção, e use <span class="badge">Ctrl</span> + clique para somar itens.<br><br>
         A vista 3D atualiza enquanto você desenha.</div>
-        ${hasWalls() ? `<h3 style="margin-top:16px">Planta</h3><div class="row btns"><button id="bRooms" class="primary" title="Acha os cômodos fechados pelas paredes (com divisórias) e cria o piso com nome e área">${icons.rect}Detectar cômodos</button></div>` : ''}
+        ${hasWalls() || levelAbove() ? `<h3 style="margin-top:16px">Planta</h3>` : ''}
+        ${hasWalls() ? `<div class="row btns"><button id="bRooms" class="primary" title="Acha os cômodos fechados pelas paredes (com divisórias) e cria o piso com nome e área">${icons.rect}Detectar cômodos</button></div>` : ''}
+        ${levelAbove() ? `<div class="row"><label>Escada até ${esc(levelAbove()!.name)}</label><div class="inl">
+          <div class="seg" id="stDir">${[[0, '→'], [90, '↓'], [180, '←'], [270, '↑']].map(([d, t]) => `<button data-d="${d}" class="${stairDir === d ? 'on' : ''}" title="Sentido de subida">${t}</button>`).join('')}</div>
+          <button id="bStairs" title="Mostra o contorno da escada: clique na planta onde ela fica">${icons.stairs}Posicionar</button></div>
+          <div class="help">A escada tem a altura exata até o andar de cima e abre o vão na laje.</div></div>` : ''}
         <h3 style="margin-top:16px">Ou comece com um modelo</h3>
         <div class="tpls">${TEMPLATES.map(t => `<button data-tpl="${t.id}"><b>${t.name}</b><small>${t.desc}</small></button>`).join('')}</div>`;
       el.querySelectorAll<HTMLElement>('[data-tpl]').forEach(b => (b.onclick = () => useTemplate(b.dataset.tpl!)));
       const bR = document.getElementById('bRooms'); if (bR) bR.onclick = detectRoomsUI;
+      el.querySelectorAll<HTMLElement>('#stDir [data-d]').forEach(b => (b.onclick = () => { stairDir = +b.dataset.d!; renderProps(); }));
+      const bS = document.getElementById('bStairs'); if (bS) bS.onclick = placeStairsUI;
       return;
     }
     const multi = list.length > 1, allClosed = list.every(x => x.closed);

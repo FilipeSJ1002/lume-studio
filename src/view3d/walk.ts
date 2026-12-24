@@ -110,6 +110,17 @@ export class WalkMode {
     if (this.saved) { this.vp.camera.position.copy(this.saved.pos); this.vp.controls.target.copy(this.saved.target); this.vp.controls.update(); }
     this.onChange(false);
   }
+  /**
+   * Leva o jogador a um ponto da planta (x, y), olhando na direção dada em graus (0 = +x, 90 = +y).
+   * `fromY` escolhe o andar: procura o chão logo abaixo dessa altura (padrão: o mais alto).
+   */
+  goTo(x: number, y: number, facing = 0, fromY = 200) {
+    if (!this.active) this.start();
+    const solids = this.solids();
+    this.feet.set(x, this.groundAt(x, y, fromY, solids), y); this.vy = 0;
+    const a = (facing * Math.PI) / 180; this.yaw = Math.atan2(-Math.cos(a), -Math.sin(a)); this.pitch = 0;
+    this.frame();
+  }
   /** Posição dos pés (para testes e para a IA conferir). */
   get position() { return { x: this.feet.x, y: this.feet.y, z: this.feet.z }; }
 

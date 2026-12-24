@@ -6,7 +6,7 @@ import { PointsDrag, ShapesDrag, marqueeSelect, nearestVertex } from './selectio
 import { SculptStroke, strokeMode } from './sculpt-ops';
 import { gridPoint, PAINT_LAYERS } from '../core/terrain';
 import {
-  type Shape, type Opening, toLocal, levelOf, outline, isWall, openingPlacement, OPENING_DEFAULTS, worldPoints, segmentCount, ctrlWorld, segmentMid, segmentLength, toWorld, bounds,
+  type Shape, type Opening, toLocal, levelOf, outline, isWall, openingPlacement, OPENING_DEFAULTS, worldPoints, segmentCount, ctrlWorld, segmentMid, segmentLength, toWorld, bounds, roomArea,
 } from '../core/scene';
 
 export type Tool = 'select' | 'pencil' | 'rect' | 'circle' | 'wall' | 'door' | 'window' | 'sculpt' | 'measure' | 'pan';
@@ -40,6 +40,8 @@ export class PlanEditor {
   private raf = 0;
   /** Última medição da trena (fica na tela até a próxima). */
   tape: { a: Vec2; b: Vec2 } | null = null;
+  /** Colocação de uma peça com contorno conhecido (ex.: escada): o próximo clique decide onde. */
+  placing: { L: number; W: number; dir: number; label: string; onPlace: (p: Vec2) => void } | null = null;
 
   constructor(private canvas: HTMLCanvasElement, private store: Store) {
     this.ctx = canvas.getContext('2d')!;
@@ -158,7 +160,8 @@ export class PlanEditor {
       const p = this.evWorld(e), ctrl = e.ctrlKey || e.metaKey;
       const tool = this.spaceDown || e.button === 1 ? 'pan' : this.tool;
       if (e.button === 2 && this.tool === 'wall') return this.finishWall();
-      if (e.button === 2) return;
+      if (e.button === 2) { if (this.placing) { this.placing = null; this.redraw(); } return; }
+      if (this.placing && e.button === 0) { const pl = this.placing; this.placing = null; pl.onPlace(this.snap(p)); return this.redraw(); }
       if (tool === 'pan') { this.drag = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: this.view.x, vy: this.view.y }; return; }
       if (tool === 'pencil') { this.stroke = [p]; return; }
       if (tool === 'wall') {
@@ -217,7 +220,7 @@ export class PlanEditor {
       if (this.wallPts) return this.redraw();
       const d = this.drag;
       if (!d) {
-        if (this.tool === 'door' || this.tool === 'window' || this.tool === 'sculpt' || this.tool === 'wall' || this.tool === 'measure') return this.redraw();
+        if (this.placing || this.tool === 'door' || this.tool === 'window' || this.tool === 'sculpt' || this.tool === 'wall' || this.tool === 'measure') return this.redraw();
         if (this.tool === 'select') {
           const hh = this.handleAtAny(p), s = this.shapeAt(p);
           c.style.cursor = hh ? (hh.h.kind === 'mid' ? 'grab' : 'move') : s ? 'pointer' : 'default';
@@ -322,6 +325,7 @@ export class PlanEditor {
       if (e.key === 'Enter' && this.wallPts) this.finishWall();
       if (e.key === 'Escape' && this.wallPts) { this.wallPts = null; this.redraw(); }
       if (e.key === 'Escape' && this.tape) { this.tape = null; this.redraw(); }
+      if (e.key === 'Escape' && this.placing) { this.placing = null; this.redraw(); }
     });
     addEventListener('keyup', e => { if (e.key === ' ') { this.spaceDown = false; this.updateCursor(); } });
   }
@@ -409,6 +413,16 @@ export class PlanEditor {
     else if (this.tool === 'measure' && !d) { // ponto onde a trena vai começar
       const q = this.toScreen(this.snapOrVertex(this.mouse));
       ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(q.x, q.y, 5, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (this.placing) { // contorno da peça seguindo o mouse, com seta no sentido de subida
+      const pl = this.placing, c0 = this.snap(this.mouse), a = (pl.dir * Math.PI) / 180, u = v(Math.cos(a), Math.sin(a)), n = v(-u.y, u.x);
+      const cr = (su: number, sn: number) => add(c0, add(mul(u, (su * pl.L) / 2), mul(n, (sn * pl.W) / 2)));
+      this.drawGhost([cr(-1, -1), cr(1, -1), cr(1, 1), cr(-1, 1)], true, pl.label);
+      const A = this.toScreen(add(c0, mul(u, -pl.L * 0.35))), B = this.toScreen(add(c0, mul(u, pl.L * 0.35)));
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y);
+      const ang = Math.atan2(B.y - A.y, B.x - A.x);
+      for (const s of [-1, 1]) ctx.lineTo(B.x - Math.cos(ang + s * 0.5) * 10, B.y - Math.sin(ang + s * 0.5) * 10), ctx.moveTo(B.x, B.y);
+      ctx.stroke();
     }
     if (this.tool === 'wall' && !d) { // onde o próximo ponto vai cair (canto ou encosto em parede)
       const raw = this.snap(this.mouse), q = this.snapOrVertex(this.mouse);
@@ -660,7 +674,7 @@ export class PlanEditor {
   private drawRoomLabel(s: Shape) {
     const pts = outline(s, 16), A = Math.abs(signedArea(pts));
     let per = 0; for (let i = 0; i < pts.length; i++) per += dist(pts[i], pts[(i + 1) % pts.length]);
-    const area = Math.max(0, s.mode === 'walls' ? A - (per * s.thickness) / 2 : A);
+    const area = roomArea(this.store.scene, s); void per;
     if (Math.sqrt(A) * this.view.z < 46) return; // pequeno demais na tela
     const c = this.toScreen(s.kind === 'circle' ? v(s.x, s.y) : centroid(pts)), { ctx } = this;
     ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';

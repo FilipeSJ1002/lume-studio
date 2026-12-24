@@ -30,6 +30,57 @@ export const TEMPLATES: Template[] = [
     },
   },
   {
+    id: 'twostory', name: 'Sobrado', desc: 'Casa de 2 andares com escada, suíte, laje e telhado',
+    build: run => {
+      const wallSt = { color: '#ebe5da', thickness: 0.15 } as const;
+      run([
+        { cmd: 'rect', x: -11, y: -10, w: 22, h: 22, height: 0.05, material: 'ground', color: '#5f7d3a', name: 'gramado' },
+        { cmd: 'rect', x: -2.6, y: 4.1, w: 1.2, h: 7.8, height: 0.06, material: 'stone', color: '#a29b8f', name: 'calçada' },
+      ]);
+      // ---- térreo: sala com escada, cozinha e lavabo ----
+      const [g] = run({ cmd: 'wall', points: [[-5, -4], [5, -4], [5, 4], [-5, 4]], closed: true, height: 2.8, ...wallSt, name: 'paredes do térreo' });
+      const [p1] = run({ cmd: 'wall', points: [[1, -4], [1, 4]], height: 2.8, ...wallSt });
+      const [p2] = run({ cmd: 'wall', points: [[1, 0], [5, 0]], height: 2.8, ...wallSt });
+      run([
+        { cmd: 'addOpening', wall: g!, kind: 'door', at: [-2, 4] },
+        { cmd: 'addOpening', wall: g!, kind: 'window', at: [-2, -4] }, { cmd: 'addOpening', wall: g!, kind: 'window', at: [3, -4] },
+        { cmd: 'addOpening', wall: g!, kind: 'window', at: [5, -2] }, { cmd: 'addOpening', wall: g!, kind: 'window', at: [3.2, 4] },
+        { cmd: 'addOpening', wall: p1!, kind: 'door', at: [1, -2] }, { cmd: 'addOpening', wall: p2!, kind: 'door', at: [2.2, 0] },
+        { cmd: 'rooms', names: [{ at: [-2, 0], name: 'Sala' }, { at: [3, -2], name: 'Cozinha', material: 'tiles', color: '#e2ddd3' }, { at: [3, 2], name: 'Lavabo', material: 'tiles', color: '#cfd8dc' }] },
+      ]);
+      // ---- 1º andar: laje, hall da escada, 2 quartos e banheiro da suíte ----
+      const [up] = run({ cmd: 'addLevel', name: '1º andar', elevation: 2.8 });
+      run({ cmd: 'rect', x: -5.075, y: -4.075, w: 10.15, h: 8.15, height: 0.12, material: 'concrete', color: '#bdb8ae', level: up!, name: 'laje' });
+      const [u] = run({ cmd: 'wall', points: [[-5, -4], [5, -4], [5, 4], [-5, 4]], closed: true, height: 2.6, ...wallSt, level: up!, name: 'paredes do 1º andar' });
+      const [q1] = run({ cmd: 'wall', points: [[-2.5, -4], [-2.5, 4]], height: 2.6, ...wallSt, level: up! });
+      const [q2] = run({ cmd: 'wall', points: [[-2.5, 0], [5, 0]], height: 2.6, ...wallSt, level: up! });
+      const [q3] = run({ cmd: 'wall', points: [[1.5, 0], [1.5, 4]], height: 2.6, ...wallSt, level: up! });
+      run([
+        { cmd: 'addOpening', wall: u!, kind: 'window', at: [1, -4] }, { cmd: 'addOpening', wall: u!, kind: 'window', at: [-0.5, 4] },
+        { cmd: 'addOpening', wall: u!, kind: 'window', at: [5, -2] }, { cmd: 'addOpening', wall: u!, kind: 'window', at: [-5, -3] },
+        { cmd: 'addOpening', wall: u!, kind: 'window', at: [3.3, 4] },
+        { cmd: 'addOpening', wall: q1!, kind: 'door', at: [-2.5, -2.5] }, { cmd: 'addOpening', wall: q1!, kind: 'door', at: [-2.5, 2] },
+        { cmd: 'addOpening', wall: q3!, kind: 'door', at: [1.5, 2.6] },
+      ]);
+      void q2;
+      // escada encostada na parede oeste, subindo para o fundo; abre o vão na laje
+      run({ cmd: 'stairs', at: [-4.4, 0.6], dir: 270, width: 1, to: up! });
+      run({ cmd: 'rooms', level: up!, names: [{ at: [-3.5, -3], name: 'Hall' }, { at: [1, -2], name: 'Suíte' }, { at: [-0.5, 2], name: 'Quarto' }, { at: [3.3, 2], name: 'Banheiro', material: 'tiles', color: '#cfd8dc' }] });
+      run([
+        { cmd: 'place', prefab: 'sofa', at: [-1.5, 3.2], against: true }, { cmd: 'place', prefab: 'tv', at: [-1.5, -3.4], against: true },
+        { cmd: 'place', prefab: 'rug', at: [-1.5, 0.3] }, { cmd: 'place', prefab: 'plant', at: [0.4, 3.4] },
+        { cmd: 'place', prefab: 'kitchen', at: [3, -3.4], against: true }, { cmd: 'place', prefab: 'fridge', at: [4.4, -1], against: true },
+        { cmd: 'place', prefab: 'toilet', at: [4.3, 3.3], against: true }, { cmd: 'place', prefab: 'sink', at: [2.2, 3.5], against: true },
+        { cmd: 'place', prefab: 'bed', at: [1.2, -3], against: true, level: up! }, { cmd: 'place', prefab: 'wardrobe', at: [4.4, -2], against: true, level: up! },
+        { cmd: 'place', prefab: 'bed', at: [-0.5, 3.0], against: true, level: up! },
+        { cmd: 'place', prefab: 'toilet', at: [4.3, 3.3], against: true, level: up! }, { cmd: 'place', prefab: 'shower', at: [2.3, 3.3], level: up! },
+        { cmd: 'roof', ids: [u!] },
+        { cmd: 'place', prefab: 'tree', at: [-8, 7] }, { cmd: 'place', prefab: 'tree', at: [8, -7] }, { cmd: 'place', prefab: 'bush', at: [7, 7] },
+      ]);
+      run({ cmd: 'along', prefab: 'fence', points: [[-2.8, 11.7], [-10.7, 11.7], [-10.7, -9.7], [10.7, -9.7], [10.7, 11.7], [-1.2, 11.7]] });
+    },
+  },
+  {
     id: 'village', name: 'Vila no campo', desc: 'Morros, casas, estrada de terra, poço e fogueira',
     build: run => {
       const [t] = run({ cmd: 'terrain', x: -40, y: -40, w: 80, h: 80, cell: 1, hills: 4, seed: 21, height: 0.3 });
