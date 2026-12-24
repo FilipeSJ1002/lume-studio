@@ -29,6 +29,7 @@ npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 - **Móveis de casa**: sofá, rack com TV, guarda-roupa, bancada de cozinha, geladeira, vaso sanitário, pia, box com chuveiro, tapete e vaso com planta.
 - **Telhado automático**: selecione as paredes da casa e um clique cria o telhado de duas águas com beiral, no sentido certo, mesmo com a casa girada.
 - **Detectar cômodos**: desenhe as paredes como quiser (com divisórias) e um clique cria o piso de cada cômodo, com nome e área. Ao desenhar uma divisória, a ponta encaixa no meio da parede existente (em "T").
+- **Tipo de cômodo**: Sala, Quarto, Cozinha, Banheiro, Varanda... trocam o nome e o piso num clique; a barra de baixo soma a área útil da planta.
 - **Encostar na parede** (E): o móvel gira de costas para a parede mais próxima e encosta nela. Sofá, cama, armário, cozinha etc. soltos da biblioteca perto de uma parede já nascem encostados.
 - **Criar piso**: com um cômodo de paredes selecionado, gera o piso por dentro, com nome e área útil.
 - **Cotas** (botão no topo): comprimento de cada parede escrito ao lado dela, também na imagem exportada da planta.

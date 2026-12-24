@@ -3,11 +3,11 @@ import './styles.css';
 import { icons } from './icons';
 import type { Store } from '../core/store';
 import type { Command } from '../core/commands';
-import { type Shape, type MaterialKind, type Profile, MATERIALS, MATERIAL_COLORS, profilesFor, levelOf, baseY, bounds, isWall } from '../core/scene';
+import { type Shape, type MaterialKind, type Profile, MATERIALS, MATERIAL_COLORS, profilesFor, levelOf, baseY, bounds, isWall, outline } from '../core/scene';
 import { PREFAB_CATEGORIES } from '../core/prefabs';
 import { type SculptMode, type PaintLayer, SCULPT_MODES, PAINT_LAYERS } from '../core/terrain';
 import { type UserPrefab, builtinList, prefabShapes, packShapes, thumbnail, loadUserPrefabs, saveUserPrefabs } from './library';
-import type { Vec2 } from '../core/geometry';
+import { type Vec2, signedArea } from '../core/geometry';
 import { textureFor } from '../view3d/materials';
 import { PlanEditor, type Tool } from '../editor/plan-editor';
 import { Viewport3D } from '../view3d/viewport';
@@ -169,7 +169,13 @@ export function mountApp(root: HTMLElement, store: Store) {
     $('tDims').classList.toggle('on', store.settings.dims);
     $<HTMLButtonElement>('undo').disabled = !store.canUndo;
     $<HTMLButtonElement>('redo').disabled = !store.canRedo;
-    $('stCount').textContent = `${store.scene.shapes.length} forma(s)`;
+    const rooms = store.scene.shapes.filter(x => x.level === store.activeLevel && x.room && x.closed);
+    const area = rooms.reduce((t, r) => {
+      const o = outline(r, 16), A = Math.abs(signedArea(o));
+      let per = 0; o.forEach((p, i) => (per += Math.hypot(o[(i + 1) % o.length].x - p.x, o[(i + 1) % o.length].y - p.y)));
+      return t + Math.max(0, r.mode === 'walls' ? A - (per * r.thickness) / 2 : A); // mesma conta da etiqueta do cômodo
+    }, 0);
+    $('stCount').textContent = `${store.scene.shapes.length} forma(s)` + (rooms.length ? ` · ${rooms.length} cômodo(s) · ${area.toFixed(1).replace('.', ',')} m² úteis` : '');
   };
   $('tGrid').onclick = () => store.setSetting('grid', !store.settings.grid);
   $('tSnap').onclick = () => store.setSetting('snap', !store.settings.snap);
@@ -406,6 +412,13 @@ export function mountApp(root: HTMLElement, store: Store) {
     const list = store.selectedShapes.filter(x => !isWall(x) && !x.terrain); if (!list.length) return;
     safe(() => { store.exec({ cmd: 'againstWall', ids: list.map(x => x.id) }); toast('Encostado na parede'); });
   };
+  /** Tipos de cômodo: nome e piso típico. */
+  const ROOM_TYPES: { name: string; material: MaterialKind; color: string }[] = [
+    { name: 'Sala', material: 'wood', color: '#a8794e' }, { name: 'Quarto', material: 'wood', color: '#b88a5c' },
+    { name: 'Cozinha', material: 'tiles', color: '#e2ddd3' }, { name: 'Banheiro', material: 'tiles', color: '#cfd8dc' },
+    { name: 'Lavanderia', material: 'tiles', color: '#d9d4c7' }, { name: 'Escritório', material: 'wood', color: '#8d6a48' },
+    { name: 'Varanda', material: 'stone', color: '#a29b8f' }, { name: 'Garagem', material: 'concrete', color: '#9a9a96' },
+  ];
   const hasWalls = () => store.scene.shapes.some(x => x.level === store.activeLevel && isWall(x) && x.height >= 1 && !x.terrain);
   const detectRoomsUI = () => safe(() => {
     store.exec({ cmd: 'rooms' });
@@ -442,6 +455,7 @@ export function mountApp(root: HTMLElement, store: Store) {
         <button id="pDelPts">Remover pontos</button></div>
         ${!ci ? `<div class="help">Selecione 2 pontos de estruturas diferentes (Ctrl + clique) para conectar.<br>Ou arraste um ponto até outro: o ímã conecta.</div>` : ''}</div>` : ''}
       ${multi ? '' : `<div class="row"><input type="text" id="pName" placeholder="Nome (ex.: parede norte)" value="${esc(s.name)}"></div>`}
+      ${!multi && s.room && s.closed && s.mode === 'solid' ? `<div class="row"><label>Tipo de cômodo</label><div class="btns rtypes">${ROOM_TYPES.map((r, i) => `<button data-rt="${i}" class="${s.name === r.name ? 'on' : ''}">${r.name}</button>`).join('')}</div></div>` : ''}
       ${allClosed && !s.terrain ? `<div class="row"><label class="chk" title="A planta mostra o nome e a área (m²) no centro"><input type="checkbox" id="pRoom" ${list.every(x => x.room) ? 'checked' : ''}> Cômodo: mostrar nome e área</label></div>` : ''}
       <div class="row"><label>Cor ${mixed('color') ? '<span>vários</span>' : ''}</label><div class="swatches">${swatches(mixed('color') ? '' : s.color)}</div></div>
       ${allClosed ? `<div class="row"><label>Tipo 3D</label><div class="seg" id="pMode"><button data-m="solid" class="${!mixed('mode') && s.mode === 'solid' ? 'on' : ''}">Bloco</button><button data-m="walls" class="${!mixed('mode') && s.mode === 'walls' ? 'on' : ''}">Paredes</button></div></div>` : ''}
@@ -498,6 +512,7 @@ export function mountApp(root: HTMLElement, store: Store) {
     const updAll = (props: Record<string, unknown>) => safe(() => store.exec(list.map(x => ({ cmd: 'update', id: x.id, ...props }) as Command)));
     el.querySelectorAll<HTMLElement>('.sw').forEach(d => (d.onclick = () => updAll({ color: d.dataset.c })));
     $<HTMLInputElement>('pColor').onchange = e => updAll({ color: (e.target as HTMLInputElement).value });
+    el.querySelectorAll<HTMLElement>('[data-rt]').forEach(b => (b.onclick = () => { const r = ROOM_TYPES[+b.dataset.rt!]; updAll({ name: r.name, material: r.material, color: r.color }); }));
     const pRoom = document.getElementById('pRoom') as HTMLInputElement | null;
     if (pRoom) pRoom.onchange = () => updAll({ room: pRoom.checked });
     if (!multi) $<HTMLInputElement>('pName').onchange = e => updAll({ name: (e.target as HTMLInputElement).value });
