@@ -44,6 +44,8 @@ então o que um humano faz com o mouse uma IA consegue fazer por texto, e vice-v
 | `roof` | `ids, overhang?, slope?, ...estilo` | Telhado de duas águas sobre o maior contorno fechado (paredes da casa); beiral padrão 0,4 m, inclinação 30° |
 | `paint` | `id, layer, at? \| points?, radius?, amount?` | Pinta o solo do terreno: `dirt` (terra/caminho), `sand`, `rock`, `grass`, `snow`; `erase` apaga. `points` pinta um caminho |
 | `scatter` | `prefabs, count, on? \| area?, spacing?, seed?` | Espalha peças ao acaso (floresta, pedras), desviando de casas, água e caminhos |
+| `rooms` | `level?, material?` | Acha os cômodos fechados pelas paredes do andar (divisórias em T ou cruzadas contam) e cria um piso com nome e área em cada um; rodar de novo não duplica |
+| `againstWall` | `ids, gap?, maxDist?` | Encosta o móvel na parede mais próxima, de costas para ela (o lado −y das peças é o de trás). Também: `place` com `against: true` |
 | `floor` | `ids, material?, color?` | Piso por dentro de cada cômodo de paredes fechado; o nome e a área passam para o piso |
 | `along` | `prefab, path? \| points?, spacing?, sides?, offset?, align?` | Peças ao longo de um caminho: cerca, muro, postes ou árvores seguindo uma linha; `sides: "both"` põe dos dois lados (ex.: rua) |
 | `setEnv` | `time?, sky?, fog?` | Ambiente da vista 3D: hora 0–24, céu realista, névoa 0..1 |

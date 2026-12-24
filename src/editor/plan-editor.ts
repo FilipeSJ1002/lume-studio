@@ -122,7 +122,27 @@ export class PlanEditor {
     return best;
   }
   /** Grade, ou vértice existente se estiver perto (para paredes conectarem). */
-  private snapOrVertex(p: Vec2) { return nearestVertex(this.store, p, new Set(), 12 / this.view.z, s => this.store.editable2D(s))?.p ?? this.snap(p); }
+  private snapOrVertex(p: Vec2) { return nearestVertex(this.store, p, new Set(), 12 / this.view.z, s => this.store.editable2D(s))?.p ?? this.onWallLine(p) ?? this.snap(p); }
+
+  /** Ponto mais próximo no eixo de uma parede (para a divisória nascer encostada, em "T"). */
+  private onWallLine(p: Vec2): Vec2 | null {
+    const tol = 10 / this.view.z; let best: Vec2 | null = null, bd = tol;
+    for (const s of this.store.scene.shapes) {
+      if (s.level !== this.store.activeLevel || !isWall(s) || s.terrain || !this.store.editable2D(s)) continue;
+      const o = outline(s, 12), n = s.closed ? o.length : o.length - 1;
+      for (let i = 0; i < n; i++) {
+        const a = o[i], b = o[(i + 1) % o.length], ab = sub(b, a), l2 = ab.x * ab.x + ab.y * ab.y || 1;
+        const t = Math.max(0, Math.min(1, ((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / l2)), q = add(a, mul(ab, t)), d = dist(p, q);
+        if (d < bd) {
+          bd = d; best = q;
+          // com ímã: o ponto também cai na grade, deslizando ao longo da parede
+          const g = this.snap(q), tg = Math.max(0, Math.min(1, ((g.x - a.x) * ab.x + (g.y - a.y) * ab.y) / l2)), qg = add(a, mul(ab, tg));
+          if (dist(qg, q) < 0.5 * this.store.settings.gridStep + 1e-9 && dist(qg, p) < tol * 1.5) best = qg;
+        }
+      }
+    }
+    return best;
+  }
   private handleAt(s: Shape, p: Vec2) {
     let best: Handle | null = null, bd = 9 / this.view.z;
     for (const h of this.handles(s)) { const d = dist(h.p, p); if (d < bd) { bd = d; best = h; } }
@@ -197,7 +217,7 @@ export class PlanEditor {
       if (this.wallPts) return this.redraw();
       const d = this.drag;
       if (!d) {
-        if (this.tool === 'door' || this.tool === 'window' || this.tool === 'sculpt') return this.redraw();
+        if (this.tool === 'door' || this.tool === 'window' || this.tool === 'sculpt' || this.tool === 'wall' || this.tool === 'measure') return this.redraw();
         if (this.tool === 'select') {
           const hh = this.handleAtAny(p), s = this.shapeAt(p);
           c.style.cursor = hh ? (hh.h.kind === 'mid' ? 'grab' : 'move') : s ? 'pointer' : 'default';
@@ -376,7 +396,7 @@ export class PlanEditor {
       this.drawGhost(Array.from({ length: 48 }, (_, i) => add(d.a, v(Math.cos(i / 48 * 6.283) * r, Math.sin(i / 48 * 6.283) * r))), true, `r ${r.toFixed(2)} m`);
     }
     if (this.wallPts) {
-      const q = this.snap(this.mouse), pts = [...this.wallPts, q], last = this.wallPts[this.wallPts.length - 1];
+      const q = this.snapOrVertex(this.mouse), pts = [...this.wallPts, q], last = this.wallPts[this.wallPts.length - 1];
       this.drawGhost(pts, false, `${dist(last, q).toFixed(2)} m`);
     }
     if (this.stroke && this.stroke.length > 1) {
@@ -389,6 +409,10 @@ export class PlanEditor {
     else if (this.tool === 'measure' && !d) { // ponto onde a trena vai começar
       const q = this.toScreen(this.snapOrVertex(this.mouse));
       ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(q.x, q.y, 5, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (this.tool === 'wall' && !d) { // onde o próximo ponto vai cair (canto ou encosto em parede)
+      const raw = this.snap(this.mouse), q = this.snapOrVertex(this.mouse);
+      if (dist(raw, q) > 1e-6) { const sq = this.toScreen(q); ctx.strokeStyle = ACCENT; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(sq.x, sq.y, 7, 0, Math.PI * 2); ctx.stroke(); }
     }
     if (this.tool === 'sculpt') { // círculo do pincel
       const q = this.toScreen(this.mouse), r = this.store.brush.radius * this.view.z;

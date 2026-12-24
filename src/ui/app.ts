@@ -3,7 +3,7 @@ import './styles.css';
 import { icons } from './icons';
 import type { Store } from '../core/store';
 import type { Command } from '../core/commands';
-import { type Shape, type MaterialKind, type Profile, MATERIALS, MATERIAL_COLORS, profilesFor, levelOf, baseY, bounds } from '../core/scene';
+import { type Shape, type MaterialKind, type Profile, MATERIALS, MATERIAL_COLORS, profilesFor, levelOf, baseY, bounds, isWall } from '../core/scene';
 import { PREFAB_CATEGORIES } from '../core/prefabs';
 import { type SculptMode, type PaintLayer, SCULPT_MODES, PAINT_LAYERS } from '../core/terrain';
 import { type UserPrefab, builtinList, prefabShapes, packShapes, thumbnail, loadUserPrefabs, saveUserPrefabs } from './library';
@@ -187,15 +187,17 @@ export function mountApp(root: HTMLElement, store: Store) {
   $('bLib').onclick = () => { renderLib(); togglePop('lib'); };
 
   // ----- biblioteca de peças -----
+  /** Móveis que, soltos perto de uma parede (até 1,4 m), já nascem encostados nela. */
+  const WALL_FURNITURE = new Set(['sofa', 'tv', 'wardrobe', 'kitchen', 'fridge', 'toilet', 'sink', 'bed', 'bench']);
   let userPrefabs: UserPrefab[] = loadUserPrefabs();
   /** Cria uma peça (pronta ou do usuário) em `at` e seleciona. */
   const placePrefab = (ref: string, at: Vec2) => safe(() => {
     if (ref.startsWith('user:')) {
       const up = userPrefabs.find(u => u.id === ref.slice(5)); if (!up) return;
       store.exec({ cmd: 'place', shapes: up.shapes, at: [at.x, at.y], group: up.shapes.length > 1 });
-    } else store.exec({ cmd: 'place', prefab: ref, at: [at.x, at.y] });
+    } else store.exec({ cmd: 'place', prefab: ref, at: [at.x, at.y], ...(WALL_FURNITURE.has(ref) ? { against: 1.4 } : {}) });
     store.select(store.lastCreated); setTool('select');
-    toast('Peça colocada · arraste para posicionar');
+    toast('Peça colocada · arraste para posicionar · E encosta na parede');
   });
   const renderLib = () => {
     const items = builtinList();
@@ -400,6 +402,16 @@ export function mountApp(root: HTMLElement, store: Store) {
     if ($('views').className === 'only2d') setView('split');
     toast(`${t.name} pronto · K para caminhar, Ctrl+Z desfaz`);
   });
+  const againstUI = () => {
+    const list = store.selectedShapes.filter(x => !isWall(x) && !x.terrain); if (!list.length) return;
+    safe(() => { store.exec({ cmd: 'againstWall', ids: list.map(x => x.id) }); toast('Encostado na parede'); });
+  };
+  const hasWalls = () => store.scene.shapes.some(x => x.level === store.activeLevel && isWall(x) && x.height >= 1 && !x.terrain);
+  const detectRoomsUI = () => safe(() => {
+    store.exec({ cmd: 'rooms' });
+    const n = store.lastCreated.length;
+    toast(`${n} cômodo(s) com piso · clique num piso para trocar o nome e o material`);
+  });
   const renderProps = () => {
     if (plan.tool === 'sculpt') return renderSculpt();
     if (store.selectedOpening) return renderOpening();
@@ -410,9 +422,11 @@ export function mountApp(root: HTMLElement, store: Store) {
         <span class="badge">W</span> clique ponto a ponto para levantar paredes. Duplo clique ou Enter termina.<br>
         <span class="badge">V</span> selecione para editar. Arraste no vazio para fazer uma caixa de seleção, e use <span class="badge">Ctrl</span> + clique para somar itens.<br><br>
         A vista 3D atualiza enquanto você desenha.</div>
+        ${hasWalls() ? `<h3 style="margin-top:16px">Planta</h3><div class="row btns"><button id="bRooms" class="primary" title="Acha os cômodos fechados pelas paredes (com divisórias) e cria o piso com nome e área">${icons.rect}Detectar cômodos</button></div>` : ''}
         <h3 style="margin-top:16px">Ou comece com um modelo</h3>
         <div class="tpls">${TEMPLATES.map(t => `<button data-tpl="${t.id}"><b>${t.name}</b><small>${t.desc}</small></button>`).join('')}</div>`;
       el.querySelectorAll<HTMLElement>('[data-tpl]').forEach(b => (b.onclick = () => useTemplate(b.dataset.tpl!)));
+      const bR = document.getElementById('bRooms'); if (bR) bR.onclick = detectRoomsUI;
       return;
     }
     const multi = list.length > 1, allClosed = list.every(x => x.closed);
@@ -456,9 +470,11 @@ export function mountApp(root: HTMLElement, store: Store) {
       <div class="row btns">
         ${multi && !grouped ? `<button id="pGroup" title="Ctrl+G">${icons.group}Agrupar</button>` : ''}
         ${grouped ? `<button id="pUngroup" title="Ctrl+Shift+G">${icons.ungroup}Desagrupar</button>` : ''}
+        ${!list.some(x => isWall(x) || x.terrain) ? `<button id="pAgainst" title="Gira e encosta na parede mais próxima, de costas para ela (E)">${icons.against}Encostar na parede</button>` : ''}
         <button id="pMirX" title="Espelhar esquerda ↔ direita">${icons.mirrorX}</button>
         <button id="pMirY" title="Espelhar frente ↔ trás">${icons.mirrorY}</button>
         <button id="pSave" title="Guardar na biblioteca para reutilizar">${icons.save}Salvar como peça</button>
+        ${list.some(x => isWall(x) && !x.terrain) ? `<button id="pRooms" title="Acha todos os cômodos fechados pelas paredes do andar e cria os pisos">Detectar cômodos</button>` : ''}
         ${list.some(x => x.closed && x.mode === 'walls' && !x.terrain) ? `<button id="pFloor" title="Piso de madeira por dentro das paredes, com nome e área do cômodo">${icons.rect}Criar piso</button>` : ''}
         ${list.some(x => x.closed && x.mode === 'walls' && !x.terrain) && !list.some(x => x.profile === 'roof') ? `<button id="pRoof" title="Telhado de duas águas sobre as paredes, com beiral">${icons.roof}Telhado automático</button>` : ''}</div>
       <div class="row"><label>Repetir em série</label><div class="inl">
@@ -545,6 +561,8 @@ export function mountApp(root: HTMLElement, store: Store) {
         toast(`${new Set(store.lastCreated.map(id => store.find(id)?.group || id)).size} peça(s) ao longo da linha`);
       });
     }
+    const pAgainst = document.getElementById('pAgainst'); if (pAgainst) pAgainst.onclick = againstUI;
+    const pRooms = document.getElementById('pRooms'); if (pRooms) pRooms.onclick = detectRoomsUI;
     const pFloor = document.getElementById('pFloor');
     if (pFloor) pFloor.onclick = () => safe(() => { store.exec({ cmd: 'floor', ids }); toast('Piso criado · troque o material no painel (cerâmica, pedra...)'); });
     if (pRoof) pRoof.onclick = () => safe(() => { store.exec({ cmd: 'roof', ids }); toast('Telhado criado · ajuste altura e material no painel'); });
@@ -655,6 +673,7 @@ export function mountApp(root: HTMLElement, store: Store) {
     if (k === 'f') $('bFit').click();
     if (k === 'b') $('bLib').click();
     if (k === 'k') $('bWalk').click();
+    if (k === 'e') againstUI();
     if (k === '[' || k === ']') { store.brush.radius = Math.max(0.5, Math.min(20, store.brush.radius + (k === ']' ? 0.5 : -0.5))); plan.redraw(); if (plan.tool === 'sculpt') renderSculpt(); toast(`Pincel ${store.brush.radius.toFixed(1)} m`); }
     if (k === 'pageup' || k === 'pagedown') {
       e.preventDefault();

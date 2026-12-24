@@ -6,6 +6,7 @@ import { type Vec2, v, add, mul, dist, lerp, pointInPoly, segDist, offsetClosed,
 import { type Scene, type Shape, type MaterialKind, type Profile, type Opening, type OpeningKind, MATERIALS, PROFILES, OPENING_DEFAULTS, isWall, findOpening, openingPlacement, createShape, toLocal, toWorld, worldPoints, clone, normalizeScene, bounds, outline, topAt, MATERIAL_COLORS } from './scene';
 import { type TerrainGrid, type SculptMode, SCULPT_MODES, createGrid, sculpt as sculptGrid, MAX_CELLS, gridPoint, paint as paintGrid, PAINT_IDS, PAINT_LAYERS, type PaintLayer } from './terrain';
 import { findPrefab, PREFABS } from './prefabs';
+import { detectRooms } from './rooms';
 import { recognize, type RecognizeOptions } from './recognize';
 
 export type XY = [number, number] | Vec2;
@@ -45,9 +46,11 @@ export type Command =
   | ({ cmd: 'roof'; ids: string[]; overhang?: number; slope?: number } & StyleProps)
   | { cmd: 'paint'; id: string; layer: PaintLayer; at?: XY; points?: XY[]; radius?: number; amount?: number }
   | { cmd: 'scatter'; prefabs: string[]; count: number; on?: string; area?: [number, number, number, number]; seed?: number; spacing?: number; scaleMin?: number; scaleMax?: number; level?: string }
-  | { cmd: 'place'; prefab?: string; shapes?: Shape[]; at?: XY; rotation?: number; scale?: number; group?: boolean | 'keep'; level?: string; onTop?: boolean; carve?: boolean }
+  | { cmd: 'place'; prefab?: string; shapes?: Shape[]; at?: XY; rotation?: number; scale?: number; group?: boolean | 'keep'; level?: string; onTop?: boolean; carve?: boolean; against?: boolean | number }
   | { cmd: 'along'; prefab: string; path?: string; points?: XY[]; spacing?: number; sides?: 'center' | 'both' | 'left' | 'right'; offset?: number; align?: boolean; level?: string }
   | ({ cmd: 'floor'; ids: string[] } & StyleProps)
+  | ({ cmd: 'rooms'; level?: string } & StyleProps)
+  | { cmd: 'againstWall'; ids: string[]; gap?: number; maxDist?: number }
   | { cmd: 'array'; ids: string[]; count: number; dx?: number; dy?: number; rotate?: number }
   | { cmd: 'mirror'; ids: string[]; axis: 'x' | 'y'; about?: number }
   | ({ cmd: 'terrain'; x: number; y: number; w: number; h: number; cell?: number; hills?: number; seed?: number; size?: number } & StyleProps)
@@ -85,6 +88,49 @@ export interface ExecContext {
 }
 
 /** Aplica um comando na cena (muta). Retorna o id afetado. */
+/**
+ * Encosta um conjunto (móvel) na parede mais próxima: gira para que as costas (lado −y das peças)
+ * fiquem viradas para a parede e desliza até a face dela. Devolve false se não há parede perto.
+ */
+function pushAgainstWall(scene: Scene, src: Shape[], gap: number, maxDist: number): boolean {
+  const mine = new Set(src.map(s => s.id)), lv = src[0].level;
+  const b = bounds(src)!, c0 = v((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2);
+  let best: { q: Vec2; n: Vec2; t: number; d: number } | null = null;
+  for (const w of scene.shapes) {
+    if (mine.has(w.id) || w.level !== lv || !isWall(w) || w.terrain || w.height < 1) continue;
+    const o = outline(w, 12), m = w.closed ? o.length : o.length - 1;
+    for (let i = 0; i < m; i++) {
+      const a = o[i], e = o[(i + 1) % o.length], dx = e.x - a.x, dy = e.y - a.y, l2 = dx * dx + dy * dy;
+      if (l2 < 1e-6) continue;
+      const t = Math.max(0, Math.min(1, ((c0.x - a.x) * dx + (c0.y - a.y) * dy) / l2)), q = v(a.x + dx * t, a.y + dy * t);
+      const d = Math.hypot(q.x - c0.x, q.y - c0.y);
+      if (d < 1e-6 || d > maxDist || (best && d >= best.d)) continue;
+      const L = Math.sqrt(l2); let n = v(-dy / L, dx / L);
+      if (n.x * (q.x - c0.x) + n.y * (q.y - c0.y) < 0) n = v(-n.x, -n.y); // aponta do móvel para a parede
+      best = { q, n, t: w.thickness, d };
+    }
+  }
+  if (!best) return false;
+  const { q, n } = best;
+  // gira em volta do centro: costas (−y local) para n
+  // giro do conjunto: o mais comum entre as peças (uma peça girada à parte não manda no móvel)
+  const votes = new Map<number, number>(); src.forEach(s => votes.set(Math.round(s.rotation), (votes.get(Math.round(s.rotation)) ?? 0) + 1));
+  const cur = [...votes].sort((x, y) => y[1] - x[1])[0][0];
+  let delta = (Math.atan2(n.x, -n.y) * 180) / Math.PI - cur;
+  delta = ((((delta + 180) % 360) + 360) % 360) - 180;
+  const a = (delta * Math.PI) / 180, cs = Math.cos(a), sn = Math.sin(a);
+  for (const s of src) {
+    const x = s.x - c0.x, y = s.y - c0.y;
+    s.x = c0.x + x * cs - y * sn; s.y = c0.y + x * sn + y * cs;
+    s.rotation = Math.round((s.rotation + delta) * 100) / 100;
+  }
+  // desliza até a face da parede
+  const far = Math.max(...src.flatMap(s => outline(s, 12).map(p => p.x * n.x + p.y * n.y)));
+  const k = q.x * n.x + q.y * n.y - best.t / 2 - gap - far;
+  for (const s of src) { s.x += n.x * k; s.y += n.y * k; }
+  return true;
+}
+
 export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: {} }): string | null {
   const find = (id: string) => {
     const s = scene.shapes.find(x => x.id === id);
@@ -292,6 +338,7 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
           .map(s => topAt(s, at)));
         if (top > 0) made.forEach(s => (s.elevation += top));
       }
+      if (c.against) pushAgainstWall(scene, made, 0.02, typeof c.against === 'number' ? c.against : 2.5); // móvel encostado na parede mais próxima, se houver
       // água cava o terreno embaixo (leito de lago/rio), com margem suave
       if (c.carve !== false) for (const w of made.filter(s => s.material === 'water')) carveUnder(scene, w);
       if (c.group !== false && c.group !== 'keep' && made.length > 1) { const g = newId('g'); made.forEach(s => (s.group = g)); }
@@ -456,6 +503,43 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       if (!Number.isFinite(c.amount)) throw new Error('amount deve ser um número');
       sculptGrid(s.terrain, { at: c.at ? toLocal(s, P(c.at)) : v(0, 0), radius: c.at ? (c.radius ?? 3) / s.scale : 0, amount: c.amount, mode, target: c.target, seed: c.seed, size: c.size }, -s.height + 0.02);
       return s.id;
+    }
+    case 'againstWall': {
+      const src = uniq(c.ids).map(find);
+      if (!src.length) throw new Error('againstWall precisa de ids');
+      if (!pushAgainstWall(scene, src, c.gap ?? 0.02, c.maxDist ?? 4)) throw new Error('nenhuma parede perto (até ' + (c.maxDist ?? 4) + ' m)');
+      return src[0].id;
+    }
+    case 'rooms': {
+      // acha os cômodos fechados pelas paredes do andar (com divisórias) e cria o piso de cada um
+      const lv = c.level ?? ctx.level ?? scene.levels[0].id;
+      const walls = scene.shapes.filter(s => s.level === lv && isWall(s) && !s.terrain && s.height >= 1);
+      if (!walls.length) throw new Error('nenhuma parede neste andar');
+      const faces = detectRooms(walls);
+      if (!faces.length) throw new Error('nenhum cômodo fechado: as paredes precisam se encontrar');
+      const inside = (pts: Vec2[]) => { // um ponto que está mesmo dentro (cômodo em L não contém o próprio centro)
+        const c0 = v(pts.reduce((t, p) => t + p.x, 0) / pts.length, pts.reduce((t, p) => t + p.y, 0) / pts.length);
+        if (pointInPoly(c0, pts)) return c0;
+        for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 2) % pts.length], m = v((a.x + b.x) / 2, (a.y + b.y) / 2); if (pointInPoly(m, pts)) return m; }
+        return c0;
+      };
+      const base = Math.min(...walls.map(w => w.elevation));
+      let n = scene.shapes.filter(s => s.level === lv && s.room).length, first: string | null = null;
+      for (const f of faces.sort((a, b) => b.area - a.area)) {
+        const p = inside(f.points);
+        const taken = scene.shapes.some(s => s.level === lv && s.room && s.closed && s.mode === 'solid' && pointInPoly(p, outline(s, 12)));
+        if (taken) continue; // já tem piso: rodar de novo não duplica
+        const pts = offsetClosed(f.points, -f.thickness / 2);
+        if (Math.abs(signedArea(pts)) < 0.5) continue;
+        const st: StyleProps = { material: 'wood', color: '#a8794e', variation: 0.5, height: 0.06, name: `Cômodo ${++n}`, ...pickStyle(c) };
+        const id = apply(scene, { cmd: 'add', shape: 'poly', closed: true, points: pts.map(q => [q.x, q.y] as XY), ...st,
+          mode: 'solid', profile: 'flat', elevation: st.elevation ?? base, level: lv, rotation: 0, scale: 1, room: true }, ctx)!;
+        // contorno de paredes que já mostrava nome e área: passa a vez para o piso
+        for (const w of walls) if (w.room && w.closed && pointInPoly(p, outline(w, 12))) { if (!st.name || /^Cômodo \d+$/.test(st.name)) find(id).name = w.name || find(id).name; w.room = false; }
+        first ??= id;
+      }
+      if (!first) throw new Error('todos os cômodos já têm piso');
+      return first;
     }
     case 'floor': {
       // piso por dentro de cada cômodo de paredes fechado (ocupa a área útil, sem entrar nas paredes)

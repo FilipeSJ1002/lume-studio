@@ -28,6 +28,8 @@ npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 - **Planta de casa**: marque qualquer piso ou cômodo como *Cômodo* e a planta mostra o nome e a área (m²). A peça *Casa 2 quartos* já vem com sala, cozinha, quartos, banheiro, portas e janelas, pronta para editar.
 - **Móveis de casa**: sofá, rack com TV, guarda-roupa, bancada de cozinha, geladeira, vaso sanitário, pia, box com chuveiro, tapete e vaso com planta.
 - **Telhado automático**: selecione as paredes da casa e um clique cria o telhado de duas águas com beiral, no sentido certo, mesmo com a casa girada.
+- **Detectar cômodos**: desenhe as paredes como quiser (com divisórias) e um clique cria o piso de cada cômodo, com nome e área. Ao desenhar uma divisória, a ponta encaixa no meio da parede existente (em "T").
+- **Encostar na parede** (E): o móvel gira de costas para a parede mais próxima e encosta nela. Sofá, cama, armário, cozinha etc. soltos da biblioteca perto de uma parede já nascem encostados.
 - **Criar piso**: com um cômodo de paredes selecionado, gera o piso por dentro, com nome e área útil.
 - **Cotas** (botão no topo): comprimento de cada parede escrito ao lado dela, também na imagem exportada da planta.
 - **Colocar ao longo da linha**: selecione uma linha (rua, trilha, divisa) e coloque cerca, muro, postes, árvores ou tochas seguindo o desenho, dos dois lados se quiser.
@@ -81,6 +83,7 @@ o que dá desfazer/refazer, validação e lotes atômicos de graça, e prepara o
 | [ / ] | Pincel menor / maior | K | Modo caminhar (Esc sai) |
 | Arrastar no vazio | Caixa de seleção | Alt (arrastando ponto) | Sem ímã |
 | 3D: botão direito | Girar câmera | 3D: Shift+direito | Mover câmera |
+| E | Encostar móvel na parede | | |
 | M | Trena (arraste para medir; Shift trava o ângulo) | Esc | Apaga a medição |
 
 ## Roteiro
