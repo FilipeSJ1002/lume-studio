@@ -43,7 +43,7 @@ export class Viewport3D {
 
     this.scene.background = new THREE.Color(0x0d0f10);
     this.scene.fog = new THREE.Fog(0x0d0f10, 60, 180);
-    this.hemi = new THREE.HemisphereLight(0xdfe8e3, 0x1a1d1f, 1.4);
+    this.hemi = new THREE.HemisphereLight(0xdfe8e3, 0x6e6c66, 1.4);
     this.scene.add(this.hemi);
     const sun = this.sun = new THREE.DirectionalLight(0xffffff, 2.2);
     sun.position.set(18, 30, 12); sun.castShadow = true;
@@ -200,7 +200,7 @@ export class Viewport3D {
     this.sky.visible = env.sky;
     if (!env.sky) {
       this.scene.background = new THREE.Color(0x0d0f10); fog.color.set(0x0d0f10); fog.near = 60; fog.far = 180;
-      hemi.color.set(0xdfe8e3); hemi.groundColor.set(0x1a1d1f); hemi.intensity = 1.4;
+      hemi.color.set(0xdfe8e3); hemi.groundColor.set(0x6e6c66); hemi.intensity = 1.4;
       sun.color.set(0xffffff); sun.intensity = 2.2; this.renderer.toneMappingExposure = 1; (this.grid.material as THREE.Material).opacity = 0.8;
       (this.groundMesh.material as THREE.MeshStandardMaterial).color.set(0x141719);
     } else {
@@ -208,7 +208,7 @@ export class Viewport3D {
       this.scene.background = null;
       const horizon = new THREE.Color(0x0b1320).lerp(new THREE.Color(0xe7a56f), dusk * 0.8).lerp(new THREE.Color(0xbcd4e6), day * (1 - dusk * 0.6));
       fog.color.copy(horizon); fog.far = fogFar; fog.near = fogFar * 0.12;
-      hemi.color.set(0x2a3b5c).lerp(new THREE.Color(0xd6e6ff), day); hemi.groundColor.set(0x0d0f14).lerp(new THREE.Color(0x4b4636), day);
+      hemi.color.set(0x2a3b5c).lerp(new THREE.Color(0xd6e6ff), day); hemi.groundColor.set(0x1a1c22).lerp(new THREE.Color(0xa29e94), day);
       hemi.intensity = 0.6 + day * 0.65;
       sun.color.set(0xffb27a).lerp(new THREE.Color(0xfff3e2), Math.min(1, Math.max(0, Math.sin(elev) / 0.5)));
       sun.intensity = elev > 0.02 ? 3.2 * day : 0.6; // à noite: luar

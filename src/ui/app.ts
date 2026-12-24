@@ -416,6 +416,7 @@ export function mountApp(root: HTMLElement, store: Store) {
     { name: 'Varanda', material: 'stone', color: '#a29b8f' }, { name: 'Garagem', material: 'concrete', color: '#9a9a96' },
   ];
   let stairDir = 0;
+  const hasRooms = () => store.scene.shapes.some(s => s.room && s.level === store.level.id);
   const levelAbove = () => { const cur = store.level; return [...store.scene.levels].filter(l => l.elevation > cur.elevation + 0.5).sort((a, b) => a.elevation - b.elevation)[0] ?? null; };
   const placeStairsUI = () => {
     const up = levelAbove(); if (!up) return;
@@ -443,7 +444,7 @@ export function mountApp(root: HTMLElement, store: Store) {
         <span class="badge">V</span> selecione para editar. Arraste no vazio para fazer uma caixa de seleção, e use <span class="badge">Ctrl</span> + clique para somar itens.<br><br>
         A vista 3D atualiza enquanto você desenha.</div>
         ${hasWalls() || levelAbove() ? `<h3 style="margin-top:16px">Planta</h3>` : ''}
-        ${hasWalls() ? `<div class="row btns"><button id="bRooms" class="primary" title="Acha os cômodos fechados pelas paredes (com divisórias) e cria o piso com nome e área">${icons.rect}Detectar cômodos</button></div>` : ''}
+        ${hasWalls() ? `<div class="row btns"><button id="bRooms" class="primary" title="Acha os cômodos fechados pelas paredes (com divisórias) e cria o piso com nome e área">${icons.rect}Detectar cômodos</button>${hasRooms() ? `<button id="bCeil" title="Põe forro no alto das paredes de cada cômodo deste andar">Criar forro</button>` : ''}</div>` : ''}
         ${levelAbove() ? `<div class="row"><label>Escada até ${esc(levelAbove()!.name)}</label><div class="inl">
           <div class="seg" id="stDir">${[[0, '→'], [90, '↓'], [180, '←'], [270, '↑']].map(([d, t]) => `<button data-d="${d}" class="${stairDir === d ? 'on' : ''}" title="Sentido de subida">${t}</button>`).join('')}</div>
           <button id="bStairs" title="Mostra o contorno da escada: clique na planta onde ela fica">${icons.stairs}Posicionar</button></div>
@@ -452,6 +453,7 @@ export function mountApp(root: HTMLElement, store: Store) {
         <div class="tpls">${TEMPLATES.map(t => `<button data-tpl="${t.id}"><b>${t.name}</b><small>${t.desc}</small></button>`).join('')}</div>`;
       el.querySelectorAll<HTMLElement>('[data-tpl]').forEach(b => (b.onclick = () => useTemplate(b.dataset.tpl!)));
       const bR = document.getElementById('bRooms'); if (bR) bR.onclick = detectRoomsUI;
+      const bC = document.getElementById('bCeil'); if (bC) bC.onclick = () => safe(() => { store.exec({ cmd: 'ceiling' }); toast('Forro criado nos cômodos deste andar'); });
       el.querySelectorAll<HTMLElement>('#stDir [data-d]').forEach(b => (b.onclick = () => { stairDir = +b.dataset.d!; renderProps(); }));
       const bS = document.getElementById('bStairs'); if (bS) bS.onclick = placeStairsUI;
       return;

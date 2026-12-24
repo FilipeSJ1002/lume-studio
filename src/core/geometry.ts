@@ -100,3 +100,4 @@ export function clipHalfPlane(pts: Vec2[], n: Vec2, c: number): Vec2[] {
   }
   return out;
 }
+

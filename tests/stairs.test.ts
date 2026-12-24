@@ -30,7 +30,7 @@ describe('escada entre andares', () => {
     ]);
     st.setActiveLevel(up!);
     st.exec({ cmd: 'rooms' });
-    const floors = st.scene.shapes.filter(x => x.level === up && x.material === 'wood' && x.profile === 'flat');
+    const floors = st.scene.shapes.filter(x => x.level === up && x.material === 'wood' && x.profile === 'flat' && x.mode === 'solid');
     expect(floors.length).toBeGreaterThan(1); // piso cortado em volta do vão
     expect(floors.every(f => Math.abs(f.elevation - 0.12) < 1e-6)).toBe(true);
     const holeArea = 1 * 16 * 0.28, inner = (8 - 0.15) * (8 - 0.15);

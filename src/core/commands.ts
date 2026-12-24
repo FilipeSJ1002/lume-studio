@@ -2,7 +2,7 @@
  * Sistema de comandos: a única forma de alterar a cena.
  * A interface, a API para IA e (futuramente) a colaboração usam os mesmos comandos.
  */
-import { type Vec2, v, add, mul, dist, lerp, pointInPoly, segDist, offsetClosed, signedArea, clipHalfPlane } from './geometry';
+import { type Vec2, v, add, mul, dist, lerp, pointInPoly, segDist, offsetClosed, signedArea, clipHalfPlane, centroid } from './geometry';
 import { type Scene, type Shape, type MaterialKind, type Profile, type Opening, type OpeningKind, MATERIALS, PROFILES, OPENING_DEFAULTS, isWall, findOpening, openingPlacement, createShape, toLocal, toWorld, worldPoints, clone, normalizeScene, bounds, outline, topAt, MATERIAL_COLORS } from './scene';
 import { type TerrainGrid, type SculptMode, SCULPT_MODES, createGrid, sculpt as sculptGrid, MAX_CELLS, gridPoint, paint as paintGrid, PAINT_IDS, PAINT_LAYERS, type PaintLayer } from './terrain';
 import { findPrefab, PREFABS } from './prefabs';
@@ -50,7 +50,8 @@ export type Command =
   | { cmd: 'along'; prefab: string; path?: string; points?: XY[]; spacing?: number; sides?: 'center' | 'both' | 'left' | 'right'; offset?: number; align?: boolean; level?: string }
   | ({ cmd: 'floor'; ids: string[] } & StyleProps)
   | ({ cmd: 'rooms'; level?: string; names?: { at: XY; name: string; material?: MaterialKind; color?: string }[] } & StyleProps)
-  | { cmd: 'stairs'; at: XY; dir?: number; width?: number; level?: string; to?: string; riser?: number; tread?: number; cut?: boolean; name?: string }
+  | { cmd: 'stairs'; at: XY; dir?: number; width?: number; level?: string; to?: string; riser?: number; tread?: number; cut?: boolean; railing?: boolean; name?: string }
+  | ({ cmd: 'ceiling'; level?: string } & StyleProps)
   | { cmd: 'againstWall'; ids: string[]; gap?: number; maxDist?: number }
   | { cmd: 'array'; ids: string[]; count: number; dx?: number; dy?: number; rotate?: number }
   | { cmd: 'mirror'; ids: string[]; axis: 'x' | 'y'; about?: number }
@@ -564,7 +565,46 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       const id = apply(scene, { cmd: 'add', shape: 'poly', closed: true, points: foot.map(p => [p.x, p.y] as XY), level: lv, height: gap, steps, dir,
         profile: 'stairs', material: 'wood', color: '#8d6a48', variation: 0.4, name: c.name ?? 'escada' }, ctx)!;
       if (c.cut !== false) for (const s of [...scene.shapes]) if (s.level === up.id && isSlab(s)) cutHole(scene, s, foot, ctx);
+      if (c.railing !== false && c.cut !== false) {
+        // guarda-corpo em volta do vão (lados e começo da escada), menos onde já há parede e na chegada
+        const upWalls = scene.shapes.filter(s => s.level === up.id && isWall(s) && s.height >= 1);
+        const nearWall = (p: Vec2) => upWalls.some(w => { const o = outline(w, 8), k = w.closed ? o.length : o.length - 1;
+          for (let i = 0; i < k; i++) if (segDist(p, o[i], o[(i + 1) % o.length]) < w.thickness / 2 + 0.25) return true; return false; });
+        const floorTop = Math.max(0, ...scene.shapes.filter(s => s.level === up.id && isSlab(s)).map(s => s.elevation + s.height));
+        const t = 0.06, out = (p: Vec2, d: Vec2) => add(p, mul(d, t / 2));
+        const sides: [Vec2, Vec2, Vec2][] = [[corner(-1, -1), corner(1, -1), mul(n, -1)], [corner(-1, 1), corner(1, 1), n], [corner(-1, -1), corner(-1, 1), mul(u, -1)]];
+        for (const [p, q, d] of sides) {
+          const m = v((p.x + q.x) / 2, (p.y + q.y) / 2);
+          if (nearWall(out(m, mul(d, 4)))) continue;
+          const a2 = out(p, d), b2 = out(q, d);
+          apply(scene, { cmd: 'wall', points: [[a2.x, a2.y], [b2.x, b2.y]], level: up.id, height: 0.95, thickness: t, elevation: floorTop,
+            material: 'wood', color: '#5b4330', name: 'guarda-corpo' } as Command, ctx);
+        }
+      }
       return id;
+    }
+    case 'ceiling': {
+      // forro: placa fina no alto das paredes de cada cômodo do andar, com o vão das escadas que sobem dali
+      const lv = c.level ?? ctx.level ?? scene.levels[0].id;
+      const rooms = scene.shapes.filter(s => s.level === lv && s.room && s.closed);
+      if (!rooms.length) throw new Error('nenhum cômodo neste andar (use rooms antes)');
+      const walls = scene.shapes.filter(s => s.level === lv && isWall(s) && !s.terrain && s.height >= 1);
+      const holes = scene.shapes.filter(s => s.level === lv && (s.profile === 'stairs' || s.profile === 'ramp') && s.closed).map(s => outline(s, 8));
+      const made: string[] = [];
+      for (const r of rooms) {
+        const pts = outline(r, 16), c0 = centroid(pts);
+        if (scene.shapes.some(x => x.level === lv && x.name === 'forro' && pointInPoly(c0, outline(x, 12)))) continue;
+        const around = walls.filter(w => { const o = outline(w, 8), k = w.closed ? o.length : o.length - 1;
+          for (let i = 0; i < k; i++) for (const p of pts) if (segDist(p, o[i], o[(i + 1) % o.length]) < w.thickness + 0.1) return true; return false; });
+        const top = around.length ? Math.min(...around.map(w => w.elevation + w.height)) : Math.max(...walls.map(w => w.elevation + w.height), 2.6);
+        const th = c.height ?? 0.04;
+        const id = apply(scene, { cmd: 'add', shape: 'poly', closed: true, points: pts.map(p => [p.x, p.y] as XY), level: lv, mode: 'solid',
+          material: c.material ?? 'flat', color: c.color ?? '#f1eee8', variation: 0.1, wear: 0, height: th, elevation: c.elevation ?? top - th, name: 'forro' }, ctx)!;
+        made.push(id);
+        for (const h of holes) { const s = find(id); if (s && h.some(p => pointInPoly(p, pts)) ) cutHole(scene, s, h, ctx); }
+      }
+      if (!made.length) throw new Error('os cômodos deste andar já têm forro');
+      return scene.shapes.find(x => (ctx.created ?? []).includes(x.id) && x.name === 'forro')?.id ?? made[0];
     }
     case 'againstWall': {
       const src = uniq(c.ids).map(find);

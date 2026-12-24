@@ -74,6 +74,7 @@ export const TEMPLATES: Template[] = [
         { cmd: 'place', prefab: 'bed', at: [1.2, -3], against: true, level: up! }, { cmd: 'place', prefab: 'wardrobe', at: [4.4, -2], against: true, level: up! },
         { cmd: 'place', prefab: 'bed', at: [-0.5, 3.0], against: true, level: up! },
         { cmd: 'place', prefab: 'toilet', at: [4.3, 3.3], against: true, level: up! }, { cmd: 'place', prefab: 'shower', at: [2.3, 3.3], level: up! },
+        { cmd: 'ceiling', level: up! }, { cmd: 'ceiling' },
         { cmd: 'roof', ids: [u!] },
         { cmd: 'place', prefab: 'tree', at: [-8, 7] }, { cmd: 'place', prefab: 'tree', at: [8, -7] }, { cmd: 'place', prefab: 'bush', at: [7, 7] },
       ]);
