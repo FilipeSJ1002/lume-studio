@@ -56,7 +56,7 @@ export const TEMPLATES: Template[] = [
       const [q2] = run({ cmd: 'wall', points: [[-2.5, 0], [5, 0]], height: 2.6, ...wallSt, level: up! });
       const [q3] = run({ cmd: 'wall', points: [[1.5, 0], [1.5, 4]], height: 2.6, ...wallSt, level: up! });
       run([
-        { cmd: 'addOpening', wall: u!, kind: 'window', at: [1, -4] }, { cmd: 'addOpening', wall: u!, kind: 'window', at: [-0.5, 4] },
+        { cmd: 'addOpening', wall: u!, kind: 'window', at: [1, -4] }, { cmd: 'addOpening', wall: u!, kind: 'door', at: [-0.5, 4] },
         { cmd: 'addOpening', wall: u!, kind: 'window', at: [5, -2] }, { cmd: 'addOpening', wall: u!, kind: 'window', at: [-5, -3] },
         { cmd: 'addOpening', wall: u!, kind: 'window', at: [3.3, 4] },
         { cmd: 'addOpening', wall: q1!, kind: 'door', at: [-2.5, -2.5] }, { cmd: 'addOpening', wall: q1!, kind: 'door', at: [-2.5, 2] },
@@ -74,7 +74,8 @@ export const TEMPLATES: Template[] = [
         { cmd: 'place', prefab: 'bed', at: [1.2, -3], against: true, level: up! }, { cmd: 'place', prefab: 'wardrobe', at: [4.4, -2], against: true, level: up! },
         { cmd: 'place', prefab: 'bed', at: [-0.5, 3.0], against: true, level: up! },
         { cmd: 'place', prefab: 'toilet', at: [4.3, 3.3], against: true, level: up! }, { cmd: 'place', prefab: 'shower', at: [2.3, 3.3], level: up! },
-        { cmd: 'ceiling', level: up! }, { cmd: 'ceiling' },
+        { cmd: 'ceiling', level: up! }, { cmd: 'ceiling' }, { cmd: 'lights', level: up! }, { cmd: 'lights' },
+        { cmd: 'slab', points: [[-2.4, 4.075], [1.4, 4.075], [1.4, 5.6], [-2.4, 5.6]], level: up! },
         { cmd: 'roof', ids: [u!] },
         { cmd: 'place', prefab: 'tree', at: [-8, 7] }, { cmd: 'place', prefab: 'tree', at: [8, -7] }, { cmd: 'place', prefab: 'bush', at: [7, 7] },
       ]);

@@ -10,9 +10,9 @@ import {
   type Shape, type Opening, toLocal, levelOf, outline, isWall, openingPlacement, OPENING_DEFAULTS, worldPoints, segmentCount, ctrlWorld, segmentMid, segmentLength, toWorld, bounds, roomArea,
 } from '../core/scene';
 
-export type Tool = 'select' | 'pencil' | 'rect' | 'circle' | 'wall' | 'path' | 'fence' | 'nature' | 'style' | 'door' | 'window' | 'sculpt' | 'measure' | 'pan';
+export type Tool = 'select' | 'pencil' | 'rect' | 'circle' | 'wall' | 'slab' | 'path' | 'fence' | 'water' | 'nature' | 'style' | 'door' | 'window' | 'sculpt' | 'measure' | 'pan';
 /** Ferramentas de clicar ponto a ponto (terminam com duplo clique, Enter ou botão direito). */
-const LINE_TOOLS: readonly Tool[] = ['wall', 'path', 'fence'];
+const LINE_TOOLS: readonly Tool[] = ['wall', 'slab', 'path', 'fence'];
 type Handle = { kind: 'vert' | 'mid' | 'radius'; i: number; p: Vec2 };
 type Drag =
   | { type: 'pan'; sx: number; sy: number; vx: number; vy: number }
@@ -37,6 +37,7 @@ export class PlanEditor {
   private wallPts: Vec2[] | null = null;
   /** Avisado quando o estado de uma ferramenta muda sem passar pela cena (ex.: estilo copiado). */
   onToolState: () => void = () => {};
+  private waterStroke: Vec2[] | null = null;
   private natureStroke: { pts: Vec2[]; erase: boolean } | null = null;
   private drag: Drag | null = null;
   private hover: string | null = null;
@@ -171,6 +172,7 @@ export class PlanEditor {
       if (this.placing && e.button === 0) { const pl = this.placing; this.placing = null; pl.onPlace(this.snap(p)); return this.redraw(); }
       if (tool === 'pan') { this.drag = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: this.view.x, vy: this.view.y }; return; }
       if (tool === 'pencil') { this.stroke = [p]; return; }
+      if (tool === 'water') { this.waterStroke = [p]; return this.redraw(); }
       if (tool === 'nature') { this.natureStroke = { pts: [p], erase: e.shiftKey }; return this.redraw(); }
       if (tool === 'style') {
         const s = this.shapeAt(p), o = st.tools.style;
@@ -232,6 +234,7 @@ export class PlanEditor {
     c.addEventListener('pointermove', e => {
       const p = this.evWorld(e); this.mouse = p; this.onCursor(p);
       if (this.stroke) { this.stroke.push(p); return this.redraw(); }
+      if (this.waterStroke) { const w = this.waterStroke; if (dist(w[w.length - 1], p) > 0.5) w.push(p); return this.redraw(); }
       if (this.natureStroke) { const n = this.natureStroke, l = n.pts[n.pts.length - 1]; if (dist(l, p) > 0.4) n.pts.push(p); return this.redraw(); }
       if (this.wallPts) return this.redraw();
       const d = this.drag;
@@ -280,6 +283,21 @@ export class PlanEditor {
       } catch (err) { this.onToast(String((err as Error).message)); }
     });
     c.addEventListener('pointerup', () => {
+      if (this.waterStroke) {
+        const w = this.waterStroke; this.waterStroke = null;
+        let len = 0; for (let i = 1; i < w.length; i++) len += dist(w[i - 1], w[i]);
+        if (len < 1.5) { this.onToast('Arraste para desenhar: volta fechada vira lago, traço aberto vira rio'); return this.redraw(); }
+        // fecha um lago quando o traço volta perto de um ponto anterior (o começo ou onde a volta começou)
+        const end = w[w.length - 1], thr = Math.max(1.5, len * 0.12);
+        let from = -1, run = 0;
+        for (let i = 0; i < w.length - 4; i++) { if (i) run += dist(w[i - 1], w[i]); if (len - run > thr * 3 && dist(w[i], end) < thr) { from = i; break; } }
+        const closed = from >= 0, pts = simplify(closed ? w.slice(from, -1) : w, 0.35);
+        try {
+          const [id] = st.exec({ cmd: 'water', points: pts.map(p => [p.x, p.y] as [number, number]), closed, width: st.tools.water.width });
+          st.select(id); this.onToast(closed ? 'Lago criado' : 'Rio criado');
+        } catch (err) { this.onToast((err as Error).message); }
+        return this.redraw();
+      }
       if (this.natureStroke) {
         const n = this.natureStroke, o = st.tools.nature, set = SCATTER_SETS[o.set] ?? SCATTER_SETS[0]; this.natureStroke = null;
         const points = n.pts.map(p => [p.x, p.y] as [number, number]);
@@ -360,7 +378,11 @@ export class PlanEditor {
     const pts = this.wallPts; this.wallPts = null;
     if (pts && pts.length >= 2) try {
       const points = pts.map(p => [p.x, p.y] as [number, number]), T = this.store.tools;
-      if (this.tool === 'path') {
+      if (this.tool === 'slab') {
+        if (pts.length < 3) throw new Error('Clique pelo menos 3 pontos para fechar a laje');
+        const o = T.slab, [id] = this.store.exec({ cmd: 'slab', points, height: o.height, ...(o.railing === 'auto' ? {} : { railing: o.railing === 'on' }) });
+        this.store.select(id); this.onToast(this.store.scene.shapes.some(s => this.store.lastCreated.includes(s.id) && s.name === 'guarda-corpo') ? 'Varanda criada com guarda-corpo' : 'Laje criada');
+      } else if (this.tool === 'path') {
         const [id] = this.store.exec({ cmd: 'path', points, closed, width: T.path.width, kind: T.path.kind });
         const s = id ? this.store.find(id) : null;
         if (s && !s.terrain) this.store.select(id);
@@ -437,6 +459,16 @@ export class PlanEditor {
     if (d?.type === 'circle') {
       const r = dist(d.a, d.b);
       this.drawGhost(Array.from({ length: 48 }, (_, i) => add(d.a, v(Math.cos(i / 48 * 6.283) * r, Math.sin(i / 48 * 6.283) * r))), true, `r ${r.toFixed(2)} m`);
+    }
+    if (this.waterStroke && this.waterStroke.length > 1) { // traço da água (fechar a volta vira lago)
+      const w = this.waterStroke, closing = w.length > 4 && dist(w[0], this.mouse) < 1.5;
+      ctx.strokeStyle = 'rgba(90,170,220,.35)'; ctx.lineWidth = closing ? 3 : Math.max(3, this.store.tools.water.width * this.view.z); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath(); w.forEach((p, i) => { const q = this.toScreen(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); if (closing) ctx.closePath(); ctx.stroke(); ctx.lineCap = 'butt';
+      if (closing) { ctx.fillStyle = 'rgba(90,170,220,.25)'; ctx.fill(); }
+    }
+    if (this.wallPts && this.tool === 'slab' && this.wallPts.length > 1) { // laje: área fechada
+      ctx.fillStyle = 'rgba(61,220,132,.12)'; ctx.beginPath();
+      [...this.wallPts, this.snapOrVertex(this.mouse)].forEach((p, i) => { const q = this.toScreen(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.fill();
     }
     if (this.wallPts && this.tool === 'path') { // faixa com a largura do caminho
       const pts = [...this.wallPts, this.snapOrVertex(this.mouse)];
@@ -751,4 +783,13 @@ export class PlanEditor {
     ctx.beginPath(); ctx.roundRect(q.x - w / 2, q.y - 24, w, 20, 5); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#d8dde0'; ctx.fillText(t, q.x, q.y - 14);
   }
+}
+
+/** Tira pontos quase alinhados de um traço (Douglas–Peucker), para a água ficar leve e suave. */
+function simplify(pts: Vec2[], tol: number): Vec2[] {
+  if (pts.length < 3) return pts;
+  let iMax = 0, dMax = 0;
+  for (let i = 1; i < pts.length - 1; i++) { const d = segDist(pts[i], pts[0], pts[pts.length - 1]); if (d > dMax) { dMax = d; iMax = i; } }
+  if (dMax <= tol) return [pts[0], pts[pts.length - 1]];
+  return [...simplify(pts.slice(0, iMax + 1), tol).slice(0, -1), ...simplify(pts.slice(iMax), tol)];
 }

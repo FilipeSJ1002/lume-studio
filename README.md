@@ -29,6 +29,9 @@ npm run mcp      # servidor MCP para IAs (veja docs/MCP.md)
 - **Móveis de casa**: sofá, rack com TV, guarda-roupa, bancada de cozinha, geladeira, vaso sanitário, pia, box com chuveiro, tapete e vaso com planta.
 - **Telhado automático**: selecione as paredes da casa e um clique cria o telhado de duas águas com beiral, no sentido certo, mesmo com a casa girada.
 - **Escada entre andares**: em *Planta → Escada até o andar de cima*, escolha o sentido e clique onde ela fica. A altura e os degraus (~18 cm) são calculados, e o vão abre na laje de cima. No modo caminhar dá para subir.
+- **Laje, varanda ou deck (L)**: clique o contorno. No andar de cima, ganha guarda-corpo nas beiradas, menos onde encosta na casa.
+- **Água (A)**: arraste à mão livre. Uma volta fechada vira lago com margem de areia, e um traço aberto vira rio. Sobre o terreno, a água cava o leito.
+- **Iluminar**: em *Planta*, põe uma luminária no teto de cada cômodo. À noite (*Ambiente*), elas acendem e iluminam em volta. Na biblioteca há também luminária de teto e abajur de chão.
 - **Caminho / estrada (U)**: clique ponto a ponto. Escolha o tipo (pedra, terra, areia, asfalto, deck, grama) e a largura, ou use os atalhos Trilha, Calçada, Rua e Avenida. Sobre o terreno, vira pintura do solo.
 - **Cerca, muro ou fileira (Q)**: clique ponto a ponto para colocar cerca, muro de pedra, postes, árvores, arbustos ou tochas seguindo o traçado.
 - **Pincel de natureza (N)**: arraste para plantar floresta, bosque, arbustos ou pedras. As peças desviam das construções. Shift + arraste apaga, e [ ] muda o tamanho.

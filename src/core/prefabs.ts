@@ -135,6 +135,15 @@ export const PREFABS: PrefabDef[] = [
   { id: 'rug', name: 'Tapete', category: 'Casa', commands: [
     box(0, 0, 2.0, 1.4, 0.015, 0, { material: 'flat', color: '#a14d3a', name: 'tapete' }),
   ] },
+  { id: 'ceilingLamp', name: 'Luminária de teto', category: 'Casa', commands: [
+    cyl(0, 0, 0.012, 0.3, 2.3, { ...METAL, name: 'fio' }),
+    cyl(0, 0, 0.26, 0.16, 2.18, { color: '#fff1c9', variation: 0, profile: 'dome', glow: 0.8, name: 'luminária' }),
+  ] },
+  { id: 'floorLamp', name: 'Abajur de chão', category: 'Casa', commands: [
+    cyl(0, 0, 0.16, 0.04, 0, { ...METAL, name: 'base' }),
+    cyl(0, 0, 0.02, 1.45, 0, { ...METAL, name: 'haste' }),
+    cyl(0, 0, 0.22, 0.3, 1.4, { color: '#f6e3b8', variation: 0, profile: 'cone', glow: 0.6, name: 'cúpula' }),
+  ] },
   { id: 'plant', name: 'Vaso com planta', category: 'Casa', commands: [
     cyl(0, 0, 0.2, 0.4, 0, { material: 'concrete', color: '#b4643c', name: 'vaso' }),
     cyl(0, 0, 0.32, 0.6, 0.4, { ...LEAVES, profile: 'sphere', name: 'folhagem' }),

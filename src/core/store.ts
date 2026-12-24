@@ -24,7 +24,7 @@ export class Store {
   /** Pincel de terreno (ferramenta Esculpir). */
   brush: { radius: number; strength: number; mode: SculptMode; paint: PaintLayer | null } = { radius: 3, strength: 0.5, mode: 'raise', paint: null };
   /** Opções das ferramentas de caminho, cerca, pincel de natureza e conta-gotas. */
-  tools = { path: { width: 1.4, kind: 'stone' as PathKind }, fence: { set: 0, gap: 4 }, nature: { set: 0, radius: 4, density: 0.6 }, style: { from: null as string | null } };
+  tools = { path: { width: 1.4, kind: 'stone' as PathKind }, fence: { set: 0, gap: 4 }, nature: { set: 0, radius: 4, density: 0.6 }, water: { width: 3 }, slab: { railing: 'auto' as 'auto' | 'on' | 'off', height: 0.12 }, style: { from: null as string | null } };
   /** Formas criadas pelo último exec (peças, cópias, desenhos). */
   lastCreated: string[] = [];
   /** Andar onde se desenha agora. */

@@ -217,16 +217,24 @@ export class Viewport3D {
       (this.grid.material as THREE.Material).opacity = 0.25 * day + 0.08; // grade discreta no modo mundo
       (this.groundMesh.material as THREE.MeshStandardMaterial).color.set(0x1b1f1c).lerp(new THREE.Color(0x3a4034), day);
     }
-    // lâmpadas: formas que brilham viram luzes à noite (até 16, para não pesar)
-    this.lamps.clear();
-    if (this.night > 0.3) {
-      const glowing = this.store.scene.shapes.filter(s => s.glow > 0 && levelOf(this.store.scene, s).visible).slice(0, 16);
-      for (const s of glowing) {
-        const c = s.kind === 'circle' ? { x: s.x, y: s.y } : (() => { const o = bounds([s])!; return { x: (o.minX + o.maxX) / 2, y: (o.minY + o.maxY) / 2 }; })();
-        const l = new THREE.PointLight(s.color, 6 * s.glow * this.night, 14, 1.6);
-        l.position.set(c.x, baseY(this.store.scene, s) + s.height * 0.5, c.y);
-        this.lamps.add(l);
-      }
+    this.pickLamps();
+  }
+
+  private lampsAt = new THREE.Vector3(1e9, 0, 0);
+  /** Lâmpadas: formas que brilham viram luzes à noite; acendem as 16 mais perto de quem olha, para não pesar. */
+  private pickLamps() {
+    this.lamps.clear(); this.lampsAt.copy(this.camera.position);
+    if (this.night <= 0.3) return;
+    const eye = this.camera.position;
+    const glowing = this.store.scene.shapes.filter(s => s.glow > 0 && levelOf(this.store.scene, s).visible).map(s => {
+      const c = s.kind === 'circle' ? { x: s.x, y: s.y } : (() => { const o = bounds([s])!; return { x: (o.minX + o.maxX) / 2, y: (o.minY + o.maxY) / 2 }; })();
+      const y = baseY(this.store.scene, s) + s.height * 0.5;
+      return { s, p: new THREE.Vector3(c.x, y, c.y) };
+    }).sort((a, b) => a.p.distanceToSquared(eye) - b.p.distanceToSquared(eye)).slice(0, 16);
+    for (const { s, p } of glowing) {
+      const indoor = s.height < 0.5 && s.prefab !== 'lamp'; // luminária de casa: alcance menor (não atravessa a casa toda)
+      const l = new THREE.PointLight(s.color, (indoor ? 4.5 : 6) * s.glow * this.night, indoor ? 8 : 14, 1.6);
+      l.position.copy(p); this.lamps.add(l);
     }
   }
 
@@ -291,6 +299,7 @@ export class Viewport3D {
     }
     if (this.dirty) { this.rebuild(); this.dirty = false; }
     if (!this.host.clientWidth) return;
+    if (this.night > 0.3 && this.camera.position.distanceToSquared(this.lampsAt) > 9) this.pickLamps(); // andou 3 m: troca as luzes acesas
     if (!this.freeCamera) this.controls.update();
     this.animateWater();
     this.onFrame.forEach(f => f());

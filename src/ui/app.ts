@@ -28,8 +28,10 @@ const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: 'select', label: 'Selecionar e editar', key: 'V' },
   { id: 'pencil', label: 'Lápis inteligente', key: 'D' },
   { id: 'wall', label: 'Parede (clique ponto a ponto)', key: 'W' },
+  { id: 'slab', label: 'Laje, varanda ou deck (clique ponto a ponto)', key: 'L' },
   { id: 'path', label: 'Caminho / estrada (clique ponto a ponto)', key: 'U' },
   { id: 'fence', label: 'Cerca, muro ou fileira (clique ponto a ponto)', key: 'Q' },
+  { id: 'water', label: 'Água: arraste uma volta para lago ou um traço para rio', key: 'A' },
   { id: 'nature', label: 'Pincel de natureza (arraste; Shift apaga)', key: 'N' },
   { id: 'style', label: 'Copiar estilo: clique numa forma e depois nas outras', key: 'I' },
   { id: 'rect', label: 'Retângulo', key: 'R' },
@@ -365,6 +367,13 @@ export function mountApp(root: HTMLElement, store: Store) {
       ${range('pW', 'Largura', 0.5, 12, 0.1, T.path.width, ' m')}
       <div class="row"><label>Atalhos</label><div class="seg" id="pPre">${[['Trilha', 0.8], ['Calçada', 1.4], ['Rua', 6], ['Avenida', 10]].map(([n, w]) => `<button data-w="${w}">${n}</button>`).join('')}</div></div>
       ${lineHelp}<div class="help">Sobre um terreno, terra, areia, pedra e grama viram pintura do solo e acompanham o relevo. Fora dele, o caminho vira uma faixa de piso.</div>`;
+    if (t === 'slab') el.innerHTML = `<h3>Laje, varanda ou deck</h3>
+      <div class="row"><label>Guarda-corpo</label><div class="seg" id="sRail">${[['auto', 'Automático'], ['on', 'Sempre'], ['off', 'Sem']].map(([k, n]) => `<button data-k="${k}" class="${T.slab.railing === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+      ${range('sH', 'Espessura', 0.05, 0.4, 0.01, T.slab.height, ' m')}
+      ${lineHelp}<div class="help">Automático: no andar de cima (varanda) ganha guarda-corpo nas beiradas, menos onde encosta numa parede. No térreo vira laje ou deck sem guarda-corpo.</div>`;
+    if (t === 'water') el.innerHTML = `<h3>Água</h3>
+      ${range('wW', 'Largura do rio', 0.5, 20, 0.5, T.water.width, ' m')}
+      <div class="help"><span class="badge">Arraste</span> à mão livre: voltar perto do começo fecha um <b>lago</b>; um traço aberto vira <b>rio</b>. O contorno é suavizado, e sobre um terreno a água cava o leito e ganha margem de areia.</div>`;
     if (t === 'fence') el.innerHTML = `<h3>Cerca, muro ou fileira</h3>
       <div class="row"><label>O que colocar</label><select id="fSet">${ALONG_SETS.map((x, i) => `<option value="${i}" ${T.fence.set === i ? 'selected' : ''}>${x.name}</option>`).join('')}</select></div>
       ${range('fGap', 'Distância entre peças', 1, 30, 0.5, T.fence.gap, ' m')}
@@ -384,6 +393,9 @@ export function mountApp(root: HTMLElement, store: Store) {
     const bind = (id: string, set: (x: number) => void, fmt: (x: number) => string) => { const i = document.getElementById(id) as HTMLInputElement | null; if (i) i.oninput = () => { set(+i.value); $(id + 'v').textContent = fmt(+i.value); plan.redraw(); }; };
     const m = (u: string, d = 1) => (x: number) => x.toFixed(d).replace('.', ',') + u;
     bind('pW', x => (T.path.width = x), m(' m'));
+    bind('sH', x => (T.slab.height = x), m(' m', 2));
+    bind('wW', x => (T.water.width = x), m(' m'));
+    el.querySelectorAll<HTMLElement>('#sRail [data-k]').forEach(b => (b.onclick = () => { T.slab.railing = b.dataset.k as 'auto' | 'on' | 'off'; renderToolOpts(); }));
     bind('fGap', x => (T.fence.gap = x), m(' m'));
     bind('nR', x => (T.nature.radius = x), m(' m'));
     bind('nD', x => (T.nature.density = x), x => Math.round(x * 100) + '%');
@@ -462,7 +474,7 @@ export function mountApp(root: HTMLElement, store: Store) {
   });
   const renderProps = () => {
     if (plan.tool === 'sculpt') return renderSculpt();
-    if (plan.tool === 'path' || plan.tool === 'fence' || plan.tool === 'nature' || plan.tool === 'style') return renderToolOpts();
+    if (['path', 'fence', 'nature', 'style', 'water', 'slab'].includes(plan.tool)) return renderToolOpts();
     if (store.selectedOpening) return renderOpening();
     const el = $('props'), list = store.selectedShapes, s = list[0];
     if (!s) {
@@ -472,7 +484,7 @@ export function mountApp(root: HTMLElement, store: Store) {
         <span class="badge">V</span> selecione para editar. Arraste no vazio para fazer uma caixa de seleção, e use <span class="badge">Ctrl</span> + clique para somar itens.<br><br>
         A vista 3D atualiza enquanto você desenha.</div>
         ${hasWalls() || levelAbove() ? `<h3 style="margin-top:16px">Planta</h3>` : ''}
-        ${hasWalls() ? `<div class="row btns"><button id="bRooms" class="primary" title="Acha os cômodos fechados pelas paredes (com divisórias) e cria o piso com nome e área">${icons.rect}Detectar cômodos</button>${hasRooms() ? `<button id="bCeil" title="Põe forro no alto das paredes de cada cômodo deste andar">Criar forro</button>` : ''}</div>` : ''}
+        ${hasWalls() ? `<div class="row btns"><button id="bRooms" class="primary" title="Acha os cômodos fechados pelas paredes (com divisórias) e cria o piso com nome e área">${icons.rect}Detectar cômodos</button>${hasRooms() ? `<button id="bCeil" title="Põe forro no alto das paredes de cada cômodo deste andar">Criar forro</button><button id="bLights" title="Uma luminária no teto de cada cômodo; acendem quando escurece">${icons.lamp}Iluminar</button>` : ''}</div>` : ''}
         ${levelAbove() ? `<div class="row"><label>Escada até ${esc(levelAbove()!.name)}</label><div class="inl">
           <div class="seg" id="stDir">${[[0, '→'], [90, '↓'], [180, '←'], [270, '↑']].map(([d, t]) => `<button data-d="${d}" class="${stairDir === d ? 'on' : ''}" title="Sentido de subida">${t}</button>`).join('')}</div>
           <button id="bStairs" title="Mostra o contorno da escada: clique na planta onde ela fica">${icons.stairs}Posicionar</button></div>
@@ -481,6 +493,7 @@ export function mountApp(root: HTMLElement, store: Store) {
         <div class="tpls">${TEMPLATES.map(t => `<button data-tpl="${t.id}"><b>${t.name}</b><small>${t.desc}</small></button>`).join('')}</div>`;
       el.querySelectorAll<HTMLElement>('[data-tpl]').forEach(b => (b.onclick = () => useTemplate(b.dataset.tpl!)));
       const bR = document.getElementById('bRooms'); if (bR) bR.onclick = detectRoomsUI;
+      const bL = document.getElementById('bLights'); if (bL) bL.onclick = () => safe(() => { store.exec({ cmd: 'lights' }); toast('Luminárias nos cômodos · veja à noite em Ambiente'); });
       const bC = document.getElementById('bCeil'); if (bC) bC.onclick = () => safe(() => { store.exec({ cmd: 'ceiling' }); toast('Forro criado nos cômodos deste andar'); });
       el.querySelectorAll<HTMLElement>('#stDir [data-d]').forEach(b => (b.onclick = () => { stairDir = +b.dataset.d!; renderProps(); }));
       const bS = document.getElementById('bStairs'); if (bS) bS.onclick = placeStairsUI;

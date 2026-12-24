@@ -57,6 +57,9 @@ export type Command =
   | ({ cmd: 'rooms'; level?: string; names?: { at: XY; name: string; material?: MaterialKind; color?: string }[] } & StyleProps)
   | { cmd: 'stairs'; at: XY; dir?: number; width?: number; level?: string; to?: string; riser?: number; tread?: number; cut?: boolean; railing?: boolean; name?: string }
   | ({ cmd: 'ceiling'; level?: string } & StyleProps)
+  | { cmd: 'lights'; level?: string; prefab?: string }
+  | ({ cmd: 'slab'; points: XY[]; level?: string; railing?: boolean } & StyleProps)
+  | { cmd: 'water'; points: XY[]; closed?: boolean; width?: number; smooth?: boolean; level?: string; name?: string }
   | { cmd: 'againstWall'; ids: string[]; gap?: number; maxDist?: number }
   | { cmd: 'array'; ids: string[]; count: number; dx?: number; dy?: number; rotate?: number }
   | { cmd: 'mirror'; ids: string[]; axis: 'x' | 'y'; about?: number }
@@ -99,6 +102,30 @@ export interface ExecContext {
 const isSlab = (s: Shape) => s.closed && s.mode === 'solid' && s.profile === 'flat' && !s.terrain && s.elevation < 0.5 && s.kind === 'poly';
 
 /** Footprints das escadas/rampas de outros andares que chegam ao andar `lv` (para não cobrir o vão). */
+/** Teto de um cômodo: o topo mais baixo das paredes em volta dele. */
+function roomTop(pts: Vec2[], walls: Shape[]) {
+  const around = walls.filter(w => { const o = outline(w, 8), k = w.closed ? o.length : o.length - 1;
+    for (let i = 0; i < k; i++) for (const p of pts) if (segDist(p, o[i], o[(i + 1) % o.length]) < w.thickness + 0.1) return true; return false; });
+  return around.length ? Math.min(...around.map(w => w.elevation + w.height)) : Math.max(...walls.map(w => w.elevation + w.height), 2.6);
+}
+/** Um ponto que está mesmo dentro do polígono (cômodo em L não contém o próprio centro). */
+function insidePoint(pts: Vec2[]): Vec2 {
+  const c0 = v(pts.reduce((t, p) => t + p.x, 0) / pts.length, pts.reduce((t, p) => t + p.y, 0) / pts.length);
+  if (pointInPoly(c0, pts)) return c0;
+  for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 2) % pts.length], m = v((a.x + b.x) / 2, (a.y + b.y) / 2); if (pointInPoly(m, pts)) return m; }
+  return c0;
+}
+/** Suaviza um traço (cantos viram curvas) mantendo as pontas de um traço aberto. */
+function chaikin(pts: Vec2[], closed: boolean, it: number): Vec2[] {
+  let p = pts;
+  for (let k = 0; k < it; k++) {
+    const out: Vec2[] = closed ? [] : [p[0]], n = p.length, m = closed ? n : n - 1;
+    for (let i = 0; i < m; i++) { const a = p[i], b = p[(i + 1) % n]; out.push(lerp(a, b, 0.25), lerp(a, b, 0.75)); }
+    if (!closed) out.push(p[n - 1]);
+    p = out;
+  }
+  return p;
+}
 /** O ponto fica a menos de R do traço (ou do ponto único)? */
 function nearPath(p: Vec2, pts: Vec2[], R: number) {
   if (pts.length === 1) return dist(p, pts[0]) < R;
@@ -673,8 +700,8 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
         if (scene.shapes.some(x => x.level === lv && x.name === 'forro' && pointInPoly(c0, outline(x, 12)))) continue;
         const around = walls.filter(w => { const o = outline(w, 8), k = w.closed ? o.length : o.length - 1;
           for (let i = 0; i < k; i++) for (const p of pts) if (segDist(p, o[i], o[(i + 1) % o.length]) < w.thickness + 0.1) return true; return false; });
-        const top = around.length ? Math.min(...around.map(w => w.elevation + w.height)) : Math.max(...walls.map(w => w.elevation + w.height), 2.6);
-        const th = c.height ?? 0.04;
+        const top = roomTop(pts, walls);
+        const th = c.height ?? 0.04; void around;
         const id = apply(scene, { cmd: 'add', shape: 'poly', closed: true, points: pts.map(p => [p.x, p.y] as XY), level: lv, mode: 'solid',
           material: c.material ?? 'flat', color: c.color ?? '#f1eee8', variation: 0.1, wear: 0, height: th, elevation: c.elevation ?? top - th, name: 'forro' }, ctx)!;
         made.push(id);
@@ -682,6 +709,81 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       }
       if (!made.length) throw new Error('os cômodos deste andar já têm forro');
       return scene.shapes.find(x => (ctx.created ?? []).includes(x.id) && x.name === 'forro')?.id ?? made[0];
+    }
+    case 'lights': {
+      // uma luminária no teto de cada cômodo do andar (acendem sozinhas quando escurece)
+      const lv = c.level ?? ctx.level ?? scene.levels[0].id, pf = c.prefab ?? 'ceilingLamp';
+      if (!findPrefab(pf)) throw new Error('peça desconhecida: ' + pf);
+      const rooms = scene.shapes.filter(s => s.level === lv && s.room && s.closed);
+      if (!rooms.length) throw new Error('nenhum cômodo neste andar (use rooms antes)');
+      const walls = scene.shapes.filter(s => s.level === lv && isWall(s) && !s.terrain && s.height >= 1);
+      let first: string | null = null;
+      for (const r of rooms) {
+        const pts = outline(r, 16);
+        if (scene.shapes.some(x => x.level === lv && x.prefab === pf && pointInPoly(v(x.x, x.y), pts))) continue;
+        const at = insidePoint(pts), top = roomTop(pts, walls);
+        const sub: ExecContext = { ...ctx, created: [] };
+        const id = apply(scene, { cmd: 'place', prefab: pf, at: [at.x, at.y], level: lv, onTop: false }, sub);
+        const made = sub.created!.map(find), hi = Math.max(...made.map(s => s.elevation + s.height));
+        made.forEach(s => (s.elevation += top - hi - 0.06)); // pendurada logo abaixo do teto (e do forro)
+        ctx.created?.push(...sub.created!);
+        first ??= id;
+      }
+      if (!first) throw new Error('os cômodos deste andar já têm luminária');
+      return first;
+    }
+    case 'slab': {
+      // laje, varanda ou deck: piso fechado; no alto (andar de cima) ganha guarda-corpo onde não há parede
+      const pts = (c.points ?? []).map(P);
+      if (pts.length < 3) throw new Error('slab precisa de pelo menos 3 pontos');
+      const lv = c.level ?? ctx.level ?? scene.levels[0].id, L = scene.levels.find(l => l.id === lv);
+      if (!L) throw new Error('andar não encontrado: ' + lv);
+      const h = c.height ?? 0.12, el = c.elevation ?? 0, high = L.elevation + el > 0.5;
+      const id = apply(scene, { cmd: 'add', shape: 'poly', closed: true, points: pts.map(p => [p.x, p.y] as XY), level: lv, mode: 'solid', height: h, elevation: el,
+        material: c.material ?? 'concrete', color: c.color ?? '#bdb8ae', variation: c.variation ?? 0.35, name: c.name ?? (high ? 'varanda' : 'laje') }, ctx)!;
+      for (const hole of stairHoles(scene, lv)) if (hole.some(p => pointInPoly(p, pts))) { const s = find(id); if (s) cutHole(scene, s, hole, ctx); }
+      if (c.railing ?? high) {
+        const walls = scene.shapes.filter(s => s.level === lv && isWall(s) && !s.terrain && s.height >= 1);
+        const t = 0.06, inner = offsetClosed(pts, -t / 2), n = pts.length;
+        const nearWall = (p: Vec2) => walls.some(w => { const o = outline(w, 8), k = w.closed ? o.length : o.length - 1;
+          for (let i = 0; i < k; i++) if (segDist(p, o[i], o[(i + 1) % o.length]) < w.thickness / 2 + 0.2) return true; return false; });
+        const free = pts.map((p, i) => { const q = pts[(i + 1) % n]; return ![0.25, 0.5, 0.75].every(k => nearWall(lerp(p, q, k))); });
+        const rail = (ps: Vec2[], closed: boolean) => apply(scene, { cmd: 'wall', points: ps.map(p => [p.x, p.y] as XY), closed, level: lv, height: 0.95, thickness: t,
+          elevation: el + h, material: 'metal', color: '#2f3336', name: 'guarda-corpo' } as Command, ctx);
+        if (free.every(Boolean)) rail(inner, true);
+        else {
+          const start = free.findIndex(f => !f);
+          let run: Vec2[] = [];
+          for (let k = 1; k <= n; k++) {
+            const i = (start + k) % n;
+            if (free[i]) { if (!run.length) run.push(inner[i]); run.push(inner[(i + 1) % n]); }
+            else if (run.length) { rail(run, false); run = []; }
+          }
+          if (run.length) rail(run, false);
+        }
+      }
+      return id;
+    }
+    case 'water': {
+      // lago (traço fechado) ou rio (traço aberto, com largura), suavizados; cavam o terreno embaixo
+      let pts = (c.points ?? []).map(P);
+      if (pts.length < (c.closed ? 3 : 2)) throw new Error('water precisa de pontos (3 para lago, 2 para rio)');
+      if (c.smooth !== false) pts = chaikin(pts, !!c.closed, 2);
+      const lv = c.level ?? ctx.level ?? scene.levels[0].id, W = c.width ?? 3;
+      if (!(W >= 0.5 && W <= 60)) throw new Error('width deve estar entre 0,5 e 60 m');
+      const terr = scene.shapes.find(s => s.level === lv && s.terrain && pts.some(p => pointInPoly(p, outline(s, 4))));
+      const bank = terr ? Math.min(...pts.filter(p => pointInPoly(p, outline(terr, 4))).map(p => topAt(terr, p))) : 0;
+      // o terreno não cava abaixo do próprio fundo: a água fica sempre um pouco acima dele
+      const el = terr ? Math.max(bank - 0.15, terr.elevation + 0.06) : -0.02;
+      const xy = pts.map(p => [p.x, p.y] as XY);
+      let id: string | null;
+      if (c.closed) {
+        if (terr) apply(scene, { cmd: 'paint', id: terr.id, layer: 'sand', points: [...xy, xy[0]], radius: 1.2, amount: 0.9 }, ctx);
+        else apply(scene, { cmd: 'add', shape: 'poly', closed: true, points: offsetClosed(pts, 0.8).map(p => [p.x, p.y] as XY), level: lv, height: 0.06, material: 'ground', color: '#b9a57a', variation: 0.5, thickness: 0.02, name: 'margem' }, ctx);
+        id = apply(scene, { cmd: 'add', shape: 'poly', closed: true, points: xy, level: lv, height: 0.1, elevation: el, material: 'water', color: '#2f6f8f', variation: 0.5, thickness: 0.02, name: c.name ?? 'lago' }, ctx);
+      } else id = apply(scene, { cmd: 'add', shape: 'poly', closed: false, points: xy, level: lv, height: 0.08, elevation: el, thickness: W, mode: 'walls', material: 'water', color: '#2f6f8f', variation: 0.5, name: c.name ?? 'rio' }, ctx);
+      carveUnder(scene, find(id!));
+      return id;
     }
     case 'againstWall': {
       const src = uniq(c.ids).map(find);

@@ -44,6 +44,9 @@ então o que um humano faz com o mouse uma IA consegue fazer por texto, e vice-v
 | `roof` | `ids, overhang?, slope?, ...estilo` | Telhado de duas águas sobre o maior contorno fechado (paredes da casa); beiral padrão 0,4 m, inclinação 30° |
 | `paint` | `id, layer, at? \| points?, radius?, amount?` | Pinta o solo do terreno: `dirt` (terra/caminho), `sand`, `rock`, `grass`, `snow`; `erase` apaga. `points` pinta um caminho |
 | `scatter` | `prefabs, count, on? \| area?, spacing?, seed?` | Espalha peças ao acaso (floresta, pedras), desviando de casas, água e caminhos |
+| `slab` | `points, height?, elevation?, railing?, material?` | Laje, varanda ou deck; no alto ganha guarda-corpo nas beiradas sem parede |
+| `water` | `points, closed?, width?, smooth?` | Lago (fechado) ou rio (aberto), suavizados; cavam o terreno e ganham margem |
+| `lights` | `level?, prefab?` | Uma luminária no teto de cada cômodo; acendem à noite |
 | `path` | `points, width?, kind?, closed?` | Caminho/estrada: sobre terreno pinta o solo (terra, areia, pedra, grama); fora dele cria uma faixa de piso (asfalto, deck...) |
 | `brush` | `points, prefabs, radius?, density?, spacing?, seed?` | Pincel de natureza: espalha peças numa faixa em volta do traço, desviando de construções |
 | `erase` | `points, radius?, prefabs?` | Apaga peças da biblioteca (árvores, pedras...) perto do traço |
