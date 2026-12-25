@@ -9,7 +9,7 @@ export interface Template { id: string; name: string; desc: string; build: (run:
 
 export const TEMPLATES: Template[] = [
   {
-    id: 'home', name: 'Casa mobiliada', desc: 'Planta de 2 quartos com móveis, telhado e jardim',
+    id: 'home', name: 'Casa mobiliada', desc: 'Planta de 2 quartos com móveis e jardim',
     build: run => {
       const [lawn] = run({ cmd: 'rect', x: -9, y: -8, w: 18, h: 17, height: 0.05, material: 'ground', color: '#5f7d3a', name: 'gramado' });
       run([

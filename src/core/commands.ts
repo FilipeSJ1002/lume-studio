@@ -2,7 +2,7 @@
  * Sistema de comandos: a única forma de alterar a cena.
  * A interface, a API para IA e (futuramente) a colaboração usam os mesmos comandos.
  */
-import { type Vec2, v, add, mul, dist, lerp, pointInPoly, segDist, offsetClosed, signedArea, clipHalfPlane, centroid, hipDepth } from './geometry';
+import { type Vec2, v, add, mul, dist, lerp, pointInPoly, segDist, offsetClosed, signedArea, clipHalfPlane, centroid, hipDepth, convexHull } from './geometry';
 import { type Scene, type Shape, type MaterialKind, type Profile, type Opening, type OpeningKind, MATERIALS, PROFILES, OPENING_DEFAULTS, isWall, findOpening, openingPlacement, createShape, toLocal, toWorld, worldPoints, clone, normalizeScene, bounds, outline, topAt, MATERIAL_COLORS } from './scene';
 import { type TerrainGrid, type SculptMode, SCULPT_MODES, createGrid, sculpt as sculptGrid, MAX_CELLS, gridPoint, paint as paintGrid, PAINT_IDS, PAINT_LAYERS, type PaintLayer } from './terrain';
 import { findPrefab, PREFABS } from './prefabs';
@@ -40,6 +40,7 @@ export type Command =
   | ({ cmd: 'updateOpening'; id: string } & Partial<OpeningInit>)
   | { cmd: 'removeOpening'; id: string }
   | { cmd: 'addLevel'; name?: string; elevation?: number }
+  | { cmd: 'copyLevel'; id?: string; count?: number; gap?: number; roof?: 'move' | 'copy' | 'keep'; all?: boolean }
   | { cmd: 'updateLevel'; id: string; name?: string; elevation?: number; visible?: boolean; locked?: boolean }
   | { cmd: 'removeLevel'; id: string }
   | { cmd: 'group'; ids: string[] }
@@ -355,6 +356,42 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       const top = Math.max(...scene.levels.map(l => l.elevation));
       scene.levels.push({ id, name: c.name ?? `Andar ${scene.levels.length}`, elevation: c.elevation ?? top + 3, visible: true, locked: false });
       return id;
+    }
+    case 'copyLevel': {
+      // copia um andar para cima (uma ou várias vezes, para fazer prédios); o telhado do topo sobe junto
+      const src = scene.levels.find(l => l.id === (c.id ?? ctx.level ?? scene.levels[0].id));
+      if (!src) throw new Error('andar não encontrado: ' + c.id);
+      const count = c.count ?? 1, roofMode = c.roof ?? 'move';
+      if (!(Number.isInteger(count) && count >= 1 && count <= 30)) throw new Error('count deve ser inteiro entre 1 e 30');
+      const isRoof = (s: Shape) => s.profile === 'roof' || s.profile === 'hip' || ['telhado', 'laje de cobertura', 'platibanda'].includes(s.name);
+      let mine = scene.shapes.filter(s => s.level === src.id && !s.terrain && (roofMode === 'copy' || !isRoof(s)));
+      if (!mine.length) throw new Error('o andar está vazio');
+      // havendo paredes, copia só a construção (o que fica dentro delas): jardim, cerca e rua ficam no chão
+      const walls0 = mine.filter(s => isWall(s) && s.height >= 1);
+      if (walls0.length && c.all !== true) {
+        const hull = offsetClosed(convexHull(walls0.flatMap(w => outline(w, 8))), Math.max(...walls0.map(w => w.thickness)) / 2 + 0.3);
+        mine = mine.filter(s => walls0.includes(s) || outline(s, 8).every(p => pointInPoly(p, hull)));
+      }
+      const sorted = [...scene.levels].sort((a, b) => a.elevation - b.elevation), next = sorted.find(l => l.elevation > src.elevation + 0.01);
+      const walls = mine.filter(s => isWall(s) && s.height >= 1);
+      const gap = c.gap ?? (next ? next.elevation - src.elevation : walls.length ? Math.max(...walls.map(w => w.elevation + w.height)) : 3);
+      if (!(gap >= 1 && gap <= 20)) throw new Error('gap (pé-direito) deve estar entre 1 e 20 m');
+      const top = sorted[sorted.length - 1], made: string[] = [];
+      for (let k = 1; k <= count; k++) {
+        let n = scene.levels.length + 1, id = 'L' + n;
+        while (scene.levels.some(l => l.id === id)) id = 'L' + ++n;
+        scene.levels.push({ id, name: `Andar ${scene.levels.length}`, elevation: Math.round((top.elevation + gap * k) * 1000) / 1000, visible: true, locked: false });
+        const groups = new Map<string, string>();
+        for (const s of mine) {
+          const cp = clone(s); cp.id = newId('s'); cp.level = id;
+          cp.openings.forEach(o => (o.id = newId('o')));
+          if (s.group) cp.group = groups.get(s.group) ?? groups.set(s.group, newId('g')).get(s.group)!;
+          scene.shapes.push(cp); ctx.created?.push(cp.id);
+        }
+        made.push(id);
+      }
+      if (roofMode === 'move') for (const s of scene.shapes) if (s.level === top.id && isRoof(s)) s.level = made[made.length - 1];
+      return made[0];
     }
     case 'updateLevel': {
       const l = scene.levels.find(x => x.id === c.id);

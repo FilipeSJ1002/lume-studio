@@ -79,7 +79,7 @@ export function mountApp(root: HTMLElement, store: Store) {
   </nav>
   <main id="views" class="split">
     <div class="pane" id="pane2d"><canvas id="cv2d"></canvas><span class="tag">Planta</span></div>
-    <div class="pane" id="pane3d"><span class="tag" id="tag3d">3D</span><button id="bEnv" title="Céu, hora do dia e névoa">${icons.sun}Ambiente</button><button id="bWalk" title="Andar pelo mapa em primeira pessoa (K)">${icons.walk}Caminhar</button><div id="envPop"></div></div>
+    <div class="pane" id="pane3d"><span class="tag" id="tag3d">3D</span><button id="bEnv" title="Céu, hora do dia e névoa">${icons.sun}Ambiente</button><button id="bWalk" title="Andar pelo mapa em primeira pessoa (K)">${icons.walk}Caminhar</button><button id="bPhoto" title="Baixa uma foto em alta resolução desta vista 3D (sem seleção)">${icons.camera}Foto</button><div id="envPop"></div></div>
   </main>
   <aside><div id="levels"></div><div id="props"></div></aside>
   <footer><span id="stTool"></span><span id="stPos"></span><span id="stCount"></span><span class="spacer"></span>
@@ -164,6 +164,12 @@ export function mountApp(root: HTMLElement, store: Store) {
   view3d.onFrame.push(() => { if (view3d.dayPreview !== null && $('envPop').classList.contains('open')) { const e = document.getElementById('eTv'); if (e) e.textContent = hhmm(view3d.dayPreview); } });
   $('bEnv').onclick = () => { const open = !$('envPop').classList.contains('open'); if (open) renderEnv(); $('envPop').classList.toggle('open', open); $('bEnv').classList.toggle('on', open); };
   walk.onChange = on => { $('bWalk').classList.toggle('on', on); $('bWalk').innerHTML = `${icons.walk}${on ? 'Sair (Esc)' : 'Caminhar'}`; };
+  $('bPhoto').onclick = async () => {
+    const sel = [...store.selection]; store.select([]);
+    try { const d = new Date(), stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+      download(await view3d.photo(), `lume-foto-${stamp}.png`, 'image/png'); toast('Foto salva em alta resolução'); }
+    catch (e) { toast((e as Error).message); } finally { store.select(sel); }
+  };
   $('bWalk').onclick = () => {
     if (walk.active) return walk.stop();
     if ($('views').className === 'only2d') setView('3d');
@@ -720,6 +726,7 @@ export function mountApp(root: HTMLElement, store: Store) {
       ${levels.map(l => `<div class="lv ${l.id === store.activeLevel ? 'on' : ''}" data-id="${l.id}" title="Clique para desenhar neste andar · 2× clique renomeia">
         <span class="nm">${esc(l.name)}</span><span class="el">${l.elevation.toFixed(1)} m</span>
         ${hasSel && l.id !== store.activeLevel ? `<button data-act="moveTo" title="Mover seleção para este andar">${icons.moveTo}</button>` : ''}
+        <button data-act="dup" title="Copiar este andar para cima (paredes, portas, pisos e móveis); o telhado sobe junto">${icons.copyUp}</button>
         <button data-act="vis" class="${l.visible ? '' : 'off'}" title="${l.visible ? 'Ocultar' : 'Mostrar'}">${l.visible ? icons.eye : icons.eyeOff}</button>
         <button data-act="lock" class="${l.locked ? '' : 'off'}" title="${l.locked ? 'Destravar' : 'Travar (não edita)'}">${l.locked ? icons.lock : icons.unlock}</button>
         ${sc.levels.length > 1 ? `<button data-act="del" class="off" title="Apagar andar e suas formas">${icons.trash}</button>` : ''}
@@ -732,6 +739,7 @@ export function mountApp(root: HTMLElement, store: Store) {
       row.onclick = e => {
         const act = (e.target as HTMLElement).closest('button')?.dataset.act;
         if (act === 'vis') return safe(() => store.exec({ cmd: 'updateLevel', id, visible: !lv.visible }));
+        if (act === 'dup') return safe(() => { const [nid] = store.exec({ cmd: 'copyLevel', id }); store.setActiveLevel(nid!); toast(`${lv.name} copiado para cima · Ctrl+Z desfaz`); });
         if (act === 'lock') return safe(() => store.exec({ cmd: 'updateLevel', id, locked: !lv.locked }));
         if (act === 'del') return safe(() => { store.exec({ cmd: 'removeLevel', id }); toast('Andar apagado · Ctrl+Z desfaz'); });
         if (act === 'moveTo') return safe(() => {

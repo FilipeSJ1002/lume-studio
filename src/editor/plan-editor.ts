@@ -1,6 +1,6 @@
 /** Editor 2D (vista de planta): desenhar, selecionar e editar pontos. Só lê o Store e envia comandos. */
 import { ALONG_SETS, SCATTER_SETS } from '../core/tool-sets';
-import { type Vec2, v, add, sub, mul, dist, segDist, pointInPoly, quad, snapTo, lerp, centroid, signedArea } from '../core/geometry';
+import { type Vec2, v, add, sub, mul, dist, segDist, pointInPoly, quad, snapTo, lerp, centroid, signedArea, orientedBox } from '../core/geometry';
 import type { Store, PointRef } from '../core/store';
 import { textureFor } from '../view3d/materials';
 import { PointsDrag, ShapesDrag, marqueeSelect, nearestVertex } from './selection-ops';
@@ -800,6 +800,12 @@ export class PlanEditor {
     const name = s.name || 'Cômodo', k = this.printSize ? Math.max(1, Math.min(3, this.view.z / 40)) : 1; // texto maior na imagem exportada
     ctx.font = `600 ${13 * k}px Inter, system-ui, sans-serif`; ctx.fillStyle = '#eef2f0'; ctx.fillText(name, c.x, c.y - 8 * k);
     ctx.font = `${12 * k}px Inter, system-ui, sans-serif`; ctx.fillStyle = '#7fe0a8'; ctx.fillText(`${area.toFixed(1).replace('.', ',')} m²`, c.x, c.y + 9 * k);
+    // cômodo retangular: medidas internas (largura × comprimento)
+    const box = orientedBox(pts), inset = s.mode === 'walls' ? s.thickness : 0;
+    if (s.kind === 'poly' && box.area > 0 && A / box.area > 0.93 && Math.sqrt(A) * this.view.z > 80) {
+      const f = (x: number) => x.toFixed(2).replace('.', ',');
+      ctx.font = `${11 * k}px Inter, system-ui, sans-serif`; ctx.fillStyle = '#9aa7a0'; ctx.fillText(`${f(box.w - inset)} × ${f(box.l - inset)} m`, c.x, c.y + 24 * k);
+    }
     ctx.restore();
   }
 

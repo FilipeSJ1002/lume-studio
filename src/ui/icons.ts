@@ -10,6 +10,8 @@ export const icons = {
   pencil: I('<path d="M15 4l5 5L9 20H4v-5z"/>'),
   rect: I('<rect x="4" y="6" width="16" height="12" rx="1"/>'),
   circle: I('<circle cx="12" cy="12" r="8"/>'),
+  copyUp: I('<rect x="4" y="11" width="11" height="9" rx="1.5"/><path d="M9 11V5.5A1.5 1.5 0 0 1 10.5 4H18.5A1.5 1.5 0 0 1 20 5.5V12.5A1.5 1.5 0 0 1 18.5 14H15"/><path d="m14 8 2.5-2.5L19 8"/>'),
+  camera: I('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'),
   text: I('<path d="M5 6V4h14v2M12 4v16M9 20h6"/>'),
   level: I('<path d="M3 17c3-4 5-4 8-1s5 3 10-2"/><path d="M3 11h18"/><path d="M12 7v4"/>'),
   slab: I('<path d="M3 15l9-5 9 5-9 5z"/><path d="M3 15v2l9 5 9-5v-2"/><path d="M6 13V7m6 0v3m6-3v6"/>'),

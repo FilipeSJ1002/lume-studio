@@ -138,3 +138,26 @@ export function hipDepth(pts: Vec2[]): number {
   const f = hipFaces(pts); if (!f) return 0;
   return Math.max(...f.flatMap(x => x.face.map(q => x.n.x * (q.x - x.a.x) + x.n.y * (q.y - x.a.y))));
 }
+
+/** Menor retângulo que contém o contorno, girado na direção de um dos lados (largura ≤ comprimento). */
+export function orientedBox(pts: Vec2[]): { w: number; l: number; area: number; angle: number } {
+  let best = { w: 0, l: 0, area: Infinity, angle: 0 };
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length], L = Math.hypot(b.x - a.x, b.y - a.y); if (L < 1e-6) continue;
+    const u = v((b.x - a.x) / L, (b.y - a.y) / L), us = pts.map(p => p.x * u.x + p.y * u.y), ns = pts.map(p => -p.x * u.y + p.y * u.x);
+    const e1 = Math.max(...us) - Math.min(...us), e2 = Math.max(...ns) - Math.min(...ns);
+    if (e1 * e2 < best.area - 1e-9) best = { w: Math.min(e1, e2), l: Math.max(e1, e2), area: e1 * e2, angle: Math.atan2(u.y, u.x) };
+  }
+  return best;
+}
+
+/** Casca convexa (sentido anti-horário). */
+export function convexHull(pts: Vec2[]): Vec2[] {
+  const p = [...pts].sort((a, b) => a.x - b.x || a.y - b.y);
+  if (p.length < 3) return p;
+  const cross = (o: Vec2, a: Vec2, b: Vec2) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const lo: Vec2[] = [], hi: Vec2[] = [];
+  for (const q of p) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of [...p].reverse()) { while (hi.length >= 2 && cross(hi[hi.length - 2], hi[hi.length - 1], q) <= 0) hi.pop(); hi.push(q); }
+  return [...lo.slice(0, -1), ...hi.slice(0, -1)];
+}
