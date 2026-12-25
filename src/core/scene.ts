@@ -64,12 +64,14 @@ export interface Shape {
   terrain: TerrainGrid | null;
   /** Peça da biblioteca de onde a forma veio (ex.: 'tree'), para o pincel de natureza achar e apagar. */
   prefab?: string;
+  /** Texto/etiqueta da planta: o nome é o texto e o raio, a altura da letra (m). Não aparece no 3D. */
+  note?: boolean;
 }
 
-export type Profile = 'flat' | 'stairs' | 'ramp' | 'roof' | 'cone' | 'dome' | 'sphere';
-export const PROFILES: readonly Profile[] = ['flat', 'stairs', 'ramp', 'roof', 'cone', 'dome', 'sphere'];
+export type Profile = 'flat' | 'stairs' | 'ramp' | 'roof' | 'hip' | 'cone' | 'dome' | 'sphere';
+export const PROFILES: readonly Profile[] = ['flat', 'stairs', 'ramp', 'roof', 'hip', 'cone', 'dome', 'sphere'];
 /** Perfis que fazem sentido para cada tipo de forma (os outros viram bloco). */
-export const PROFILES_POLY: readonly Profile[] = ['flat', 'stairs', 'ramp', 'roof', 'cone'];
+export const PROFILES_POLY: readonly Profile[] = ['flat', 'stairs', 'ramp', 'roof', 'hip', 'cone'];
 export const PROFILES_CIRCLE: readonly Profile[] = ['flat', 'cone', 'dome', 'sphere'];
 export const profilesFor = (s: { kind: ShapeKind }) => (s.kind === 'circle' ? PROFILES_CIRCLE : PROFILES_POLY);
 export type OpeningKind = 'door' | 'window';

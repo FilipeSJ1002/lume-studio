@@ -101,3 +101,40 @@ export function clipHalfPlane(pts: Vec2[], n: Vec2, c: number): Vec2[] {
   return out;
 }
 
+
+/**
+ * Panos de um telhado de quatro águas sobre um contorno convexo: cada beirada fica com a parte
+ * do contorno mais perto dela (é onde a água daquela beirada escorre). `d` dá a distância até a beirada
+ * (a altura do pano é proporcional a ela). Devolve null se o contorno não for convexo.
+ */
+export function hipFaces(pts: Vec2[]): { face: Vec2[]; n: Vec2; a: Vec2; t: Vec2 }[] | null {
+  const m = pts.length; if (m < 3) return null;
+  const ccw = signedArea(pts) > 0;
+  let sign = 0;
+  for (let i = 0; i < m; i++) {
+    const a = pts[i], b = pts[(i + 1) % m], c = pts[(i + 2) % m];
+    const cr = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    if (Math.abs(cr) < 1e-9) continue;
+    if (sign && Math.sign(cr) !== sign) return null;
+    sign = Math.sign(cr);
+  }
+  const edges = pts.map((a, i) => {
+    const b = pts[(i + 1) % m], L = Math.hypot(b.x - a.x, b.y - a.y) || 1, t = v((b.x - a.x) / L, (b.y - a.y) / L);
+    return { a, t, n: ccw ? v(-t.y, t.x) : v(t.y, -t.x), L };
+  }).filter(e => e.L > 1e-6);
+  return edges.map((e, i) => {
+    let face = pts;
+    edges.forEach((f, j) => {
+      if (i === j) return;
+      const dn = v(f.n.x - e.n.x, f.n.y - e.n.y);
+      if (Math.hypot(dn.x, dn.y) < 1e-9) return;
+      face = clipHalfPlane(face, dn, f.n.x * f.a.x + f.n.y * f.a.y - (e.n.x * e.a.x + e.n.y * e.a.y));
+    });
+    return { face, n: e.n, a: e.a, t: e.t };
+  }).filter(f => f.face.length >= 3 && Math.abs(signedArea(f.face)) > 1e-6);
+}
+/** Altura da cumeeira de um telhado de quatro águas: a maior distância até uma beirada. */
+export function hipDepth(pts: Vec2[]): number {
+  const f = hipFaces(pts); if (!f) return 0;
+  return Math.max(...f.flatMap(x => x.face.map(q => x.n.x * (q.x - x.a.x) + x.n.y * (q.y - x.a.y))));
+}

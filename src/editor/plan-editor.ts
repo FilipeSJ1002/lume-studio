@@ -10,9 +10,9 @@ import {
   type Shape, type Opening, toLocal, levelOf, outline, isWall, openingPlacement, OPENING_DEFAULTS, worldPoints, segmentCount, ctrlWorld, segmentMid, segmentLength, toWorld, bounds, roomArea,
 } from '../core/scene';
 
-export type Tool = 'select' | 'pencil' | 'rect' | 'circle' | 'wall' | 'slab' | 'path' | 'fence' | 'water' | 'nature' | 'style' | 'door' | 'window' | 'sculpt' | 'measure' | 'pan';
+export type Tool = 'select' | 'pencil' | 'rect' | 'circle' | 'wall' | 'slab' | 'roof' | 'text' | 'path' | 'fence' | 'water' | 'nature' | 'style' | 'door' | 'window' | 'sculpt' | 'measure' | 'pan';
 /** Ferramentas de clicar ponto a ponto (terminam com duplo clique, Enter ou botão direito). */
-const LINE_TOOLS: readonly Tool[] = ['wall', 'slab', 'path', 'fence'];
+const LINE_TOOLS: readonly Tool[] = ['wall', 'slab', 'roof', 'path', 'fence'];
 type Handle = { kind: 'vert' | 'mid' | 'radius'; i: number; p: Vec2 };
 type Drag =
   | { type: 'pan'; sx: number; sy: number; vx: number; vy: number }
@@ -90,6 +90,7 @@ export class PlanEditor {
 
   // ---------- hit test ----------
   private hit(s: Shape, p: Vec2) {
+    if (s.note) { const { w, h } = this.noteBox(s); return Math.abs(p.x - s.x) < w / 2 + 0.1 && Math.abs(p.y - s.y) < h / 2 + 0.1; }
     const tol = 0.25 + s.thickness / 2;
     if (s.kind === 'circle') return dist(p, v(s.x, s.y)) < s.radius * s.scale + tol;
     const w = outline(s), n = w.length;
@@ -172,6 +173,13 @@ export class PlanEditor {
       if (this.placing && e.button === 0) { const pl = this.placing; this.placing = null; pl.onPlace(this.snap(p)); return this.redraw(); }
       if (tool === 'pan') { this.drag = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: this.view.x, vy: this.view.y }; return; }
       if (tool === 'pencil') { this.stroke = [p]; return; }
+      if (tool === 'text') {
+        const hitNote = this.shapeAt(p);
+        if (hitNote?.note) { st.select(hitNote.id); this.drag = { type: 'shapes', op: new ShapesDrag(st, [hitNote.id], this.snap(p)) }; return; }
+        try { const [id] = st.exec({ cmd: 'label', at: [this.snap(p).x, this.snap(p).y], text: 'Texto', size: st.tools.text.size }); st.select(id); this.onToast('Escreva o texto no painel ao lado'); this.onToolState(); }
+        catch (err) { this.onToast((err as Error).message); }
+        return;
+      }
       if (tool === 'water') { this.waterStroke = [p]; return this.redraw(); }
       if (tool === 'nature') { this.natureStroke = { pts: [p], erase: e.shiftKey }; return this.redraw(); }
       if (tool === 'style') {
@@ -378,7 +386,11 @@ export class PlanEditor {
     const pts = this.wallPts; this.wallPts = null;
     if (pts && pts.length >= 2) try {
       const points = pts.map(p => [p.x, p.y] as [number, number]), T = this.store.tools;
-      if (this.tool === 'slab') {
+      if (this.tool === 'roof') {
+        if (pts.length < 3) throw new Error('Clique pelo menos 3 pontos para fechar o telhado');
+        const o = T.roof, [id] = this.store.exec({ cmd: 'roof', points, style: o.style, slope: o.slope, overhang: o.overhang });
+        this.store.select(id); this.onToast('Telhado criado · troque o estilo e a altura no painel');
+      } else if (this.tool === 'slab') {
         if (pts.length < 3) throw new Error('Clique pelo menos 3 pontos para fechar a laje');
         const o = T.slab, [id] = this.store.exec({ cmd: 'slab', points, height: o.height, ...(o.railing === 'auto' ? {} : { railing: o.railing === 'on' }) });
         this.store.select(id); this.onToast(this.store.scene.shapes.some(s => this.store.lastCreated.includes(s.id) && s.name === 'guarda-corpo') ? 'Varanda criada com guarda-corpo' : 'Laje criada');
@@ -565,7 +577,23 @@ export class PlanEditor {
     if (s.closed) ctx.closePath();
   }
 
+  /** Tamanho do texto de uma etiqueta, em metros. */
+  private noteBox(s: Shape) {
+    const size = s.radius * s.scale; this.ctx.font = `600 100px Inter, system-ui, sans-serif`;
+    return { w: (this.ctx.measureText(s.name || ' ').width / 100) * size, h: size * 1.1 };
+  }
+  private drawNote(s: Shape, sel: boolean, hov: boolean) {
+    const { ctx } = this, c = this.toScreen(v(s.x, s.y)), px = Math.max(6, s.radius * s.scale * this.view.z);
+    ctx.save(); ctx.translate(c.x, c.y); if (s.rotation) ctx.rotate((s.rotation * Math.PI) / 180);
+    ctx.font = `600 ${px}px Inter, system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const w = ctx.measureText(s.name).width;
+    if (sel || hov) { ctx.strokeStyle = sel ? ACCENT : 'rgba(61,220,132,.5)'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]); ctx.strokeRect(-w / 2 - 4, -px * 0.6, w + 8, px * 1.2); ctx.setLineDash([]); }
+    ctx.lineWidth = Math.max(2, px * 0.18); ctx.strokeStyle = 'rgba(10,12,13,.85)'; ctx.lineJoin = 'round'; ctx.strokeText(s.name, 0, 0);
+    ctx.fillStyle = s.color; ctx.fillText(s.name, 0, 0);
+    ctx.restore();
+  }
   private drawShape(s: Shape, sel: boolean, hov: boolean) {
+    if (s.note) return this.drawNote(s, sel, hov);
     const { ctx } = this; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     this.tracePath(s);
     if (s.closed && s.mode === 'solid') {

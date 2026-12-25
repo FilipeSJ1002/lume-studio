@@ -2,7 +2,7 @@
  * Sistema de comandos: a única forma de alterar a cena.
  * A interface, a API para IA e (futuramente) a colaboração usam os mesmos comandos.
  */
-import { type Vec2, v, add, mul, dist, lerp, pointInPoly, segDist, offsetClosed, signedArea, clipHalfPlane, centroid } from './geometry';
+import { type Vec2, v, add, mul, dist, lerp, pointInPoly, segDist, offsetClosed, signedArea, clipHalfPlane, centroid, hipDepth } from './geometry';
 import { type Scene, type Shape, type MaterialKind, type Profile, type Opening, type OpeningKind, MATERIALS, PROFILES, OPENING_DEFAULTS, isWall, findOpening, openingPlacement, createShape, toLocal, toWorld, worldPoints, clone, normalizeScene, bounds, outline, topAt, MATERIAL_COLORS } from './scene';
 import { type TerrainGrid, type SculptMode, SCULPT_MODES, createGrid, sculpt as sculptGrid, MAX_CELLS, gridPoint, paint as paintGrid, PAINT_IDS, PAINT_LAYERS, type PaintLayer } from './terrain';
 import { findPrefab, PREFABS } from './prefabs';
@@ -44,7 +44,7 @@ export type Command =
   | { cmd: 'removeLevel'; id: string }
   | { cmd: 'group'; ids: string[] }
   | { cmd: 'ungroup'; ids: string[] }
-  | ({ cmd: 'roof'; ids: string[]; overhang?: number; slope?: number } & StyleProps)
+  | ({ cmd: 'roof'; ids?: string[]; points?: XY[]; style?: 'gable' | 'hip' | 'shed' | 'flat'; overhang?: number; slope?: number } & StyleProps)
   | { cmd: 'paint'; id: string; layer: PaintLayer; at?: XY; points?: XY[]; radius?: number; amount?: number }
   | { cmd: 'path'; points: XY[]; width?: number; kind?: PathKind; closed?: boolean; level?: string; name?: string }
   | { cmd: 'brush'; points: XY[]; prefabs: string[]; radius?: number; density?: number; spacing?: number; seed?: number; level?: string }
@@ -58,6 +58,8 @@ export type Command =
   | { cmd: 'stairs'; at: XY; dir?: number; width?: number; level?: string; to?: string; riser?: number; tread?: number; cut?: boolean; railing?: boolean; name?: string }
   | ({ cmd: 'ceiling'; level?: string } & StyleProps)
   | { cmd: 'lights'; level?: string; prefab?: string }
+  | { cmd: 'label'; at: XY; text: string; size?: number; color?: string; level?: string }
+  | { cmd: 'flatten'; ids: string[]; blend?: number; to?: number; move?: boolean }
   | ({ cmd: 'slab'; points: XY[]; level?: string; railing?: boolean } & StyleProps)
   | { cmd: 'water'; points: XY[]; closed?: boolean; width?: number; smooth?: boolean; level?: string; name?: string }
   | { cmd: 'againstWall'; ids: string[]; gap?: number; maxDist?: number }
@@ -449,7 +451,7 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       const lv = level ?? scene.levels[0].id, spacing = c.spacing ?? 1.6;
       const smin = c.scaleMin ?? 0.8, smax = c.scaleMax ?? 1.25;
       if (!(smin > 0 && smax >= smin)) throw new Error('scaleMin/scaleMax inválidos');
-      const obstacles = scene.shapes.filter(s => s.level === lv && s !== host && !s.terrain);
+      const obstacles = scene.shapes.filter(s => s.level === lv && s !== host && !s.terrain && !s.note);
       const grounds = scene.shapes.filter(s => s.level === lv && s.terrain);
       const groundTop = (p: Vec2) => Math.max(-Infinity, ...grounds.filter(t => pointInPoly(p, outline(t, 4))).map(t => topAt(t, p)));
       // caminho pintado (terra, areia, pedra, neve) também é obstáculo: árvore não nasce na trilha
@@ -710,6 +712,51 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       if (!made.length) throw new Error('os cômodos deste andar já têm forro');
       return scene.shapes.find(x => (ctx.created ?? []).includes(x.id) && x.name === 'forro')?.id ?? made[0];
     }
+    case 'label': {
+      // texto solto na planta (nome de área, aviso, rua); só aparece na planta e na impressão
+      const text = String(c.text ?? '').trim();
+      if (!text) throw new Error('label precisa de text');
+      if (text.length > 120) throw new Error('text deve ter até 120 caracteres');
+      const size = c.size ?? 0.6;
+      if (!(size >= 0.1 && size <= 20)) throw new Error('size deve estar entre 0,1 e 20 m');
+      const id = apply(scene, { cmd: 'add', shape: 'circle', center: c.at, radius: size, height: 0.01, level: c.level, color: c.color ?? '#e8f5ec', name: text }, ctx)!;
+      find(id).note = true;
+      return id;
+    }
+    case 'flatten': {
+      // nivela o terreno embaixo das formas (casa, estrada, praça) com transição suave, e assenta as formas nele
+      const src = uniq(c.ids).map(find).filter(s => !s.terrain && !s.note);
+      if (!src.length) throw new Error('flatten precisa de ids de formas (não terrenos)');
+      const lv = src[0].level, blend = c.blend ?? 2.5;
+      if (!(blend >= 0 && blend <= 30)) throw new Error('blend deve estar entre 0 e 30 m');
+      const foot = src.map(s => ({ s, o: outline(s, 12) }));
+      const away = (p: Vec2) => Math.max(0, Math.min(...foot.map(({ s, o }) => {
+        if (s.closed && pointInPoly(p, o)) return 0;
+        let d = Infinity; const k = s.closed ? o.length : o.length - 1;
+        for (let i = 0; i < k; i++) d = Math.min(d, segDist(p, o[i], o[(i + 1) % o.length]));
+        return d - (s.mode === 'walls' || !s.closed ? s.thickness / 2 : 0) - 0.3;
+      })));
+      const terrs = scene.shapes.filter(t => t.terrain && t.level === lv && foot.some(({ o }) => o.some(p => pointInPoly(p, outline(t, 4)))));
+      if (!terrs.length) throw new Error('nenhum terreno embaixo dessas formas');
+      let target = c.to;
+      if (target === undefined) { // altura média do chão embaixo
+        const hs: number[] = [];
+        for (const t of terrs) { const g = t.terrain!; for (let j = 0; j <= g.ny; j++) for (let i = 0; i <= g.nx; i++) { const p = toWorld(t, gridPoint(g, i, j)); if (away(p) === 0) hs.push(topAt(t, p)); } }
+        if (!hs.length) for (const { o } of foot) for (const p of o) { const t = terrs.find(t => pointInPoly(p, outline(t, 4))); if (t) hs.push(topAt(t, p)); }
+        target = hs.reduce((a, b) => a + b, 0) / Math.max(1, hs.length);
+      }
+      target = Math.round(target * 100) / 100;
+      for (const t of terrs) {
+        const g = t.terrain!, want = target - (t.elevation + t.height);
+        for (let j = 0; j <= g.ny; j++) for (let i = 0; i <= g.nx; i++) {
+          const d = away(toWorld(t, gridPoint(g, i, j))); if (d > blend) continue;
+          const k = j * (g.nx + 1) + i, w = blend ? (d / blend) ** 2 * (3 - 2 * (d / blend)) : 1;
+          g.h[k] = Math.max(-t.height + 0.02, Math.round((want + (g.h[k] - want) * (d === 0 ? 0 : w)) * 1000) / 1000);
+        }
+      }
+      if (c.move !== false) { const low = Math.min(...src.map(s => s.elevation)), dz = target - low; src.forEach(s => (s.elevation = Math.round((s.elevation + dz) * 1000) / 1000)); }
+      return src[0].id;
+    }
     case 'lights': {
       // uma luminária no teto de cada cômodo do andar (acendem sozinhas quando escurece)
       const lv = c.level ?? ctx.level ?? scene.levels[0].id, pf = c.prefab ?? 'ceilingLamp';
@@ -861,25 +908,53 @@ export function apply(scene: Scene, c: Command, ctx: ExecContext = { recognize: 
       return first;
     }
     case 'roof': {
-      // telhado de duas águas sobre o maior contorno fechado selecionado (casa de paredes ou bloco)
-      const src = uniq(c.ids).map(find), base = src.filter(s => s.closed && !s.terrain)
-        .sort((a, b) => Math.abs(signedArea(outline(b, 12))) - Math.abs(signedArea(outline(a, 12))))[0];
-      if (!base) throw new Error('roof precisa de um contorno fechado (paredes da casa) entre os ids');
-      const over = c.overhang ?? 0.4, slope = c.slope ?? 30;
+      // telhado sobre a casa (maior contorno fechado entre os ids) ou sobre um contorno desenhado (points):
+      // duas águas, quatro águas, uma água ou plano com platibanda
+      const style = c.style ?? 'gable';
+      if (!['gable', 'hip', 'shed', 'flat'].includes(style)) throw new Error('style inválido (use gable, hip, shed ou flat)');
+      const over = c.overhang ?? (style === 'flat' ? 0.1 : 0.4), slope = c.slope ?? (style === 'shed' ? 15 : 30);
       if (!(over >= 0 && over <= 3)) throw new Error('overhang deve estar entre 0 e 3 m');
       if (!(slope >= 5 && slope <= 70)) throw new Error('slope deve estar entre 5 e 70 graus');
-      const pts = offsetClosed(outline(base, 12), (base.mode === 'walls' ? base.thickness / 2 : 0) + over);
-      const a = (base.rotation * Math.PI) / 180, u = v(Math.cos(a), Math.sin(a)), n = v(-u.y, u.x);
+      let pts: Vec2[], rot = 0, lv: string, top: number, group = '';
+      if (c.points?.length) {
+        const raw = c.points.map(P);
+        if (raw.length < 3) throw new Error('roof precisa de pelo menos 3 pontos');
+        lv = c.level ?? ctx.level ?? scene.levels[0].id;
+        pts = offsetClosed(raw, over);
+        let best = 0; // eixo do telhado: a beirada mais comprida
+        raw.forEach((p, i) => { const q = raw[(i + 1) % raw.length], L = dist(p, q); if (L > best) { best = L; rot = Math.round((Math.atan2(q.y - p.y, q.x - p.x) * 180) / Math.PI * 10) / 10; } });
+        const near = offsetClosed(raw, 0.3), walls = scene.shapes.filter(s => s.level === lv && isWall(s) && !s.terrain && s.height >= 1 && outline(s, 8).some(q => pointInPoly(q, near)));
+        top = walls.length ? Math.max(...walls.map(w => w.elevation + w.height)) : 2.8;
+      } else {
+        const src = uniq(c.ids ?? []).map(find), base = src.filter(s => s.closed && !s.terrain)
+          .sort((a, b) => Math.abs(signedArea(outline(b, 12))) - Math.abs(signedArea(outline(a, 12))))[0];
+        if (!base) throw new Error('roof precisa de points ou de um contorno fechado (paredes da casa) entre os ids');
+        pts = offsetClosed(outline(base, 12), (base.mode === 'walls' ? base.thickness / 2 : 0) + over);
+        rot = base.rotation; lv = base.level; group = base.group;
+        top = Math.max(...src.filter(s => s.level === base.level).map(s => s.elevation + s.height));
+      }
+      const a = (rot * Math.PI) / 180, u = v(Math.cos(a), Math.sin(a)), n = v(-u.y, u.x);
       const ext = (d: Vec2) => { const k = pts.map(p => p.x * d.x + p.y * d.y); return Math.max(...k) - Math.min(...k); };
-      const along = ext(u) >= ext(n), across = along ? ext(n) : ext(u);
-      const top = Math.max(...src.filter(s => s.level === base.level).map(s => s.elevation + s.height));
-      const st: StyleProps = { material: 'tiles', color: '#9b3a2a', variation: 0.4, thickness: 0.05, name: 'telhado', ...pickStyle(c) };
+      const along = ext(u) >= ext(n), across = along ? ext(n) : ext(u), tan = Math.tan((slope * Math.PI) / 180);
+      const r2 = (x: number) => Math.round(x * 100) / 100;
+      let profile: Profile = 'roof', dir = along ? 0 : 90, height = r2((across / 2) * tan);
+      if (style === 'hip') { if (hipDepth(pts) > 0) { profile = 'hip'; height = r2(hipDepth(pts) * tan); } }
+      if (style === 'shed') { profile = 'ramp'; dir = along ? 90 : 0; height = r2(across * tan); }
+      if (style === 'flat') { profile = 'flat'; height = 0.15; }
+      const st: StyleProps = style === 'flat'
+        ? { material: 'concrete', color: '#a7a39b', variation: 0.3, thickness: 0.05, name: 'laje de cobertura', ...pickStyle(c) }
+        : { material: 'tiles', color: '#9b3a2a', variation: 0.4, thickness: 0.05, name: 'telhado', ...pickStyle(c) };
       const id = apply(scene, { cmd: 'add', shape: 'poly', closed: true, points: pts.map(p => [p.x, p.y] as XY), ...st,
-        profile: 'roof', dir: along ? 0 : 90, height: st.height ?? Math.round((across / 2) * Math.tan((slope * Math.PI) / 180) * 100) / 100,
-        elevation: st.elevation ?? top, level: base.level, mode: 'solid', rotation: 0, scale: 1 }, ctx)!;
+        profile, dir, height: st.height ?? height, elevation: st.elevation ?? top, level: lv, mode: 'solid', rotation: 0, scale: 1 }, ctx)!;
       const r = find(id);
-      if (base.rotation) { const w = r.points.map(p => toWorld(r, p)); r.rotation = base.rotation; r.points = w.map(p => toLocal(r, p)); }
-      if (base.group) r.group = base.group;
+      if (rot) { const w = r.points.map(p => toWorld(r, p)); r.rotation = rot; r.points = w.map(p => toLocal(r, p)); }
+      if (style === 'flat') { // platibanda: mureta em volta da laje, escondendo a cobertura
+        const pid = apply(scene, { cmd: 'wall', points: offsetClosed(pts, -0.075).map(p => [p.x, p.y] as XY), closed: true, level: lv, thickness: 0.15, height: 0.6,
+          elevation: r.elevation + r.height, material: 'flat', color: '#e9e4da', name: 'platibanda' } as Command, ctx)!;
+        if (!group) group = newId('g');
+        find(pid).group = group;
+      }
+      if (group) r.group = group;
       return id;
     }
     case 'paint': {
@@ -986,7 +1061,7 @@ function checkIndex(s: Shape, i: number) {
 // ---------- formato de troca (JSON estável, em coordenadas do mundo) ----------
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 export function exportShape(s: Shape) {
-  const base = { id: s.id, name: s.name, level: s.level, ...(s.group ? { group: s.group } : {}), ...(s.glow ? { glow: s.glow } : {}), ...(s.room ? { room: true } : {}), profile: s.profile, steps: s.steps, dir: s.dir, mode: s.mode, material: s.material, variation: s.variation, wear: s.wear, color: s.color, thickness: s.thickness, height: s.height, elevation: s.elevation, rotation: s.rotation, scale: s.scale };
+  const base = { id: s.id, name: s.name, level: s.level, ...(s.group ? { group: s.group } : {}), ...(s.glow ? { glow: s.glow } : {}), ...(s.room ? { room: true } : {}), ...(s.prefab ? { prefab: s.prefab } : {}), ...(s.note ? { note: true } : {}), profile: s.profile, steps: s.steps, dir: s.dir, mode: s.mode, material: s.material, variation: s.variation, wear: s.wear, color: s.color, thickness: s.thickness, height: s.height, elevation: s.elevation, rotation: s.rotation, scale: s.scale };
   if (s.kind === 'circle') return { ...base, shape: 'circle' as const, center: [r3(s.x), r3(s.y)], radius: s.radius };
   const curves = s.ctrl.map((c, i) => (c ? [i, [r3(toWorld(s, c).x), r3(toWorld(s, c).y)]] : null)).filter(Boolean);
   return {

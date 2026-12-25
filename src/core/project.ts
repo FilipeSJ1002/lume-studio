@@ -17,6 +17,8 @@ export function parseProject(json: unknown): Scene {
     st.exec(src.map(s => { const { id: _id, ...rest } = s; return { ...rest, cmd: 'add', ...(rest.shape === 'poly' ? { rotation: 0, scale: 1 } : {}) } as unknown as Command; }));
     st.scene.shapes.forEach((sh, i) => {
       if (typeof src[i].group === 'string') sh.group = src[i].group as string;
+      if (typeof src[i].prefab === 'string') sh.prefab = src[i].prefab as string;
+      if (src[i].note === true) sh.note = true;
       if (sh.kind !== 'poly') return;
       const rot = Number(src[i].rotation) || 0, sc = Number(src[i].scale) || 1;
       if (rot === 0 && sc === 1) return;

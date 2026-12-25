@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import { type Shape, type Opening, outline, openingPlacement, isWall, toWorld } from '../core/scene';
 import { gridPoint, PAINT_LAYERS, vertexPaint } from '../core/terrain';
-import { type Vec2, v, offsetPolyline, offsetClosed, signedArea, clipHalfPlane, centroid } from '../core/geometry';
+import { type Vec2, v, offsetPolyline, offsetClosed, signedArea, clipHalfPlane, centroid, hipFaces, hipDepth } from '../core/geometry';
 
 const toShape = (pts: Vec2[]) => new THREE.Shape(pts.map(p => new THREE.Vector2(p.x, -p.y)));
 
@@ -50,6 +50,32 @@ function roof(pts: Vec2[], s: Shape, h: number) {
   const halves = [clipHalfPlane(pts, n, mid), clipHalfPlane(pts, v(-n.x, -n.y), -mid)].filter(p => p.length >= 3);
   const parts = halves.map(p => reshapeTop(extrude(toShape(p), h), h, q => 1 - Math.abs(q.x * n.x + q.y * n.y - mid) / half));
   return mergeGeometries(parts, false)!;
+}
+
+/** Telhado de quatro águas: um pano inclinado por beirada, todos subindo até a cumeeira (contorno convexo). */
+function hip(pts: Vec2[], h: number): THREE.BufferGeometry | null {
+  const faces = hipFaces(pts); if (!faces) return null;
+  const D = hipDepth(pts) || 1, k = h / D, slant = Math.sqrt(1 + k * k), pos: number[] = [], uv: number[] = [];
+  for (const f of faces) {
+    const d = (q: Vec2) => f.n.x * (q.x - f.a.x) + f.n.y * (q.y - f.a.y);
+    const P = f.face.map(q => ({ v: new THREE.Vector3(q.x, k * Math.max(0, d(q)), q.y), u: [q.x * f.t.x + q.y * f.t.y, Math.max(0, d(q)) * slant] }));
+    for (let i = 1; i < P.length - 1; i++) {
+      let [A, B, C] = [P[0], P[i], P[i + 1]];
+      if (new THREE.Vector3().crossVectors(B.v.clone().sub(A.v), C.v.clone().sub(A.v)).y < 0) [B, C] = [C, B]; // pano virado para cima
+      pos.push(A.v.x, A.v.y, A.v.z, B.v.x, B.v.y, B.v.z, C.v.x, C.v.y, C.v.z); uv.push(...A.u, ...B.u, ...C.u);
+    }
+  }
+  for (const [i, j, l] of THREE.ShapeUtils.triangulateShape(pts.map(p => new THREE.Vector2(p.x, p.y)), [])) { // fundo (forro do beiral)
+    const A = new THREE.Vector3(pts[i].x, 0, pts[i].y), B = new THREE.Vector3(pts[j].x, 0, pts[j].y), C = new THREE.Vector3(pts[l].x, 0, pts[l].y);
+    const up = new THREE.Vector3().crossVectors(B.clone().sub(A), C.clone().sub(A)).y > 0;
+    const [b, c] = up ? [C, B] : [B, C];
+    pos.push(A.x, A.y, A.z, b.x, b.y, b.z, c.x, c.y, c.z); uv.push(A.x, A.z, b.x, b.z, c.x, c.z);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  return g;
 }
 
 /** UV em metros: u ao redor (perímetro), v na altura. */
@@ -178,6 +204,7 @@ function baseGeometry(s: Shape): THREE.BufferGeometry {
       if (s.profile === 'stairs') return stairs(pts, s, h);
       if (s.profile === 'ramp') return ramp(pts, s, h);
       if (s.profile === 'roof') return roof(pts, s, h);
+      if (s.profile === 'hip') return hip(pts, h) ?? roof(pts, s, h);
       if (s.profile === 'cone') return pyramid(pts, h);
       return extrude(toShape(pts), h);
     }

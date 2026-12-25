@@ -41,9 +41,11 @@ então o que um humano faz com o mouse uma IA consegue fazer por texto, e vice-v
 | `mirror` | `ids, axis ('x'\|'y'), about?` | Espelha o conjunto |
 | `terrain` | `x, y, w, h, cell?, hills?, seed?, size?` | Terreno com grade de alturas (`cell` m, padrão 1). `hills` gera morros dessa altura |
 | `sculpt` | `id, at?, radius?, amount, mode?, target?` | Esculpe: `raise`, `lower`, `smooth`, `flatten`, `noise`. Sem `at`, vale para o terreno inteiro |
-| `roof` | `ids, overhang?, slope?, ...estilo` | Telhado de duas águas sobre o maior contorno fechado (paredes da casa); beiral padrão 0,4 m, inclinação 30° |
+| `roof` | `ids? \| points?, style?, slope?, overhang?` | Telhado sobre as paredes ou sobre um contorno: `gable` duas águas, `hip` quatro águas, `shed` uma água, `flat` plano com platibanda |
 | `paint` | `id, layer, at? \| points?, radius?, amount?` | Pinta o solo do terreno: `dirt` (terra/caminho), `sand`, `rock`, `grass`, `snow`; `erase` apaga. `points` pinta um caminho |
 | `scatter` | `prefabs, count, on? \| area?, spacing?, seed?` | Espalha peças ao acaso (floresta, pedras), desviando de casas, água e caminhos |
+| `label` | `at, text, size?, color?` | Texto na planta (não aparece no 3D) |
+| `flatten` | `ids, blend?, to?, move?` | Nivela o terreno embaixo das formas, com rampa suave, e assenta as formas |
 | `slab` | `points, height?, elevation?, railing?, material?` | Laje, varanda ou deck; no alto ganha guarda-corpo nas beiradas sem parede |
 | `water` | `points, closed?, width?, smooth?` | Lago (fechado) ou rio (aberto), suavizados; cavam o terreno e ganham margem |
 | `lights` | `level?, prefab?` | Uma luminária no teto de cada cômodo; acendem à noite |

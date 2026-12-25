@@ -23,15 +23,17 @@ const PALETTE = ['#3ddc84', '#e6e8ea', '#8a939a', '#4b5258', '#4aa3ff', '#ffb547
 const MAT_NAMES: Record<MaterialKind, string> = { flat: 'Liso', concrete: 'Concreto', brick: 'Tijolo', stone: 'Pedra', wood: 'Madeira', tiles: 'Cerâmica', metal: 'Metal', ground: 'Terreno', water: 'Água' };
 /** Cor sugerida ao escolher um material. */
 const SUGGESTED = MATERIAL_COLORS;
-const PROFILE_NAMES: Record<Profile, string> = { flat: 'Bloco', stairs: 'Escada', ramp: 'Rampa', roof: 'Telhado', cone: 'Cone', dome: 'Cúpula', sphere: 'Esfera' };
+const PROFILE_NAMES: Record<Profile, string> = { flat: 'Bloco', stairs: 'Escada', ramp: 'Rampa', roof: 'Duas águas', hip: 'Quatro águas', cone: 'Cone', dome: 'Cúpula', sphere: 'Esfera' };
 const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: 'select', label: 'Selecionar e editar', key: 'V' },
   { id: 'pencil', label: 'Lápis inteligente', key: 'D' },
   { id: 'wall', label: 'Parede (clique ponto a ponto)', key: 'W' },
+  { id: 'roof', label: 'Telhado: clique o contorno (duas águas, quatro águas, uma água ou plano)', key: 'O' },
   { id: 'slab', label: 'Laje, varanda ou deck (clique ponto a ponto)', key: 'L' },
   { id: 'path', label: 'Caminho / estrada (clique ponto a ponto)', key: 'U' },
   { id: 'fence', label: 'Cerca, muro ou fileira (clique ponto a ponto)', key: 'Q' },
   { id: 'water', label: 'Água: arraste uma volta para lago ou um traço para rio', key: 'A' },
+  { id: 'text', label: 'Texto na planta: clique onde escrever', key: 'X' },
   { id: 'nature', label: 'Pincel de natureza (arraste; Shift apaga)', key: 'N' },
   { id: 'style', label: 'Copiar estilo: clique numa forma e depois nas outras', key: 'I' },
   { id: 'rect', label: 'Retângulo', key: 'R' },
@@ -367,6 +369,14 @@ export function mountApp(root: HTMLElement, store: Store) {
       ${range('pW', 'Largura', 0.5, 12, 0.1, T.path.width, ' m')}
       <div class="row"><label>Atalhos</label><div class="seg" id="pPre">${[['Trilha', 0.8], ['Calçada', 1.4], ['Rua', 6], ['Avenida', 10]].map(([n, w]) => `<button data-w="${w}">${n}</button>`).join('')}</div></div>
       ${lineHelp}<div class="help">Sobre um terreno, terra, areia, pedra e grama viram pintura do solo e acompanham o relevo. Fora dele, o caminho vira uma faixa de piso.</div>`;
+    if (t === 'roof') el.innerHTML = `<h3>Telhado</h3>
+      <div class="row"><label>Estilo</label><div class="seg wrap" id="rStyle">${ROOF_STYLES.map(([k, n]) => `<button data-k="${k}" class="${T.roof.style === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+      ${T.roof.style !== 'flat' ? range('rS', 'Inclinação', 5, 60, 1, T.roof.slope, '°') : ''}
+      ${range('rO', 'Beiral', 0, 1.5, 0.05, T.roof.overhang, ' m')}
+      ${lineHelp}<div class="help">Clique o contorno da casa (por fora das paredes). O telhado nasce no alto das paredes que estiverem embaixo, com o beiral para fora. Quatro águas pede contorno sem cantos para dentro; se tiver, vira duas águas.</div>`;
+    if (t === 'text') el.innerHTML = `<h3>Texto na planta</h3>
+      ${range('tS', 'Tamanho da letra', 0.2, 5, 0.1, T.text.size, ' m')}
+      <div class="help"><span class="badge">Clique</span> onde escrever e digite o texto no painel. Arraste um texto para mudar de lugar. Os textos aparecem na planta e na impressão, não no 3D.</div>`;
     if (t === 'slab') el.innerHTML = `<h3>Laje, varanda ou deck</h3>
       <div class="row"><label>Guarda-corpo</label><div class="seg" id="sRail">${[['auto', 'Automático'], ['on', 'Sempre'], ['off', 'Sem']].map(([k, n]) => `<button data-k="${k}" class="${T.slab.railing === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
       ${range('sH', 'Espessura', 0.05, 0.4, 0.01, T.slab.height, ' m')}
@@ -394,6 +404,10 @@ export function mountApp(root: HTMLElement, store: Store) {
     const m = (u: string, d = 1) => (x: number) => x.toFixed(d).replace('.', ',') + u;
     bind('pW', x => (T.path.width = x), m(' m'));
     bind('sH', x => (T.slab.height = x), m(' m', 2));
+    bind('rS', x => (T.roof.slope = x), x => Math.round(x) + '°');
+    bind('rO', x => (T.roof.overhang = x), m(' m', 2));
+    bind('tS', x => (T.text.size = x), m(' m'));
+    el.querySelectorAll<HTMLElement>('#rStyle [data-k]').forEach(b => (b.onclick = () => { T.roof.style = b.dataset.k as typeof T.roof.style; T.roof.overhang = T.roof.style === 'flat' ? 0.1 : Math.max(T.roof.overhang, 0.3); if (T.roof.style === 'shed' && T.roof.slope > 25) T.roof.slope = 15; renderToolOpts(); }));
     bind('wW', x => (T.water.width = x), m(' m'));
     el.querySelectorAll<HTMLElement>('#sRail [data-k]').forEach(b => (b.onclick = () => { T.slab.railing = b.dataset.k as 'auto' | 'on' | 'off'; renderToolOpts(); }));
     bind('fGap', x => (T.fence.gap = x), m(' m'));
@@ -403,6 +417,28 @@ export function mountApp(root: HTMLElement, store: Store) {
     if (fs) fs.onchange = () => { T.fence.set = +fs.value; T.fence.gap = ALONG_SETS[T.fence.set].gap; renderToolOpts(); };
   };
   plan.onToolState = () => renderProps();
+  /** Painel de um texto da planta: o texto, o tamanho e a cor. */
+  const renderNote = (s: Shape) => {
+    const el = $('props');
+    el.innerHTML = `<h3>Texto</h3>
+      <div class="row"><label>Texto</label><input id="nTxt" maxlength="120" value="${esc(s.name)}"></div>
+      <div class="row"><label>Tamanho da letra <span id="nSzv">${(s.radius * s.scale).toFixed(1).replace('.', ',')} m</span></label><input type="range" id="nSz" min="0.2" max="5" step="0.1" value="${s.radius * s.scale}"></div>
+      <div class="row"><label>Cor</label><div class="seg wrap" id="nCol">${['#e8f5ec', '#3ddc84', '#ffd166', '#ff8a65', '#8ecae6', '#b8b8b8'].map(c => `<button data-c="${c}" class="${s.color === c ? 'on' : ''}"><i class="sw" style="background:${c}"></i></button>`).join('')}</div></div>
+      <div class="row"><label>Girar</label><div class="seg" id="nRot">${[0, 90, -90, 45].map(r => `<button data-r="${r}" class="${Math.round(s.rotation) === r ? 'on' : ''}">${r}°</button>`).join('')}</div></div>
+      <div class="row btns"><button id="nDel">${icons.trash}Apagar texto</button></div>
+      <div class="help">Arraste o texto na planta para mudar de lugar. Com a ferramenta Texto (X), cada clique no vazio cria outro.</div>`;
+    const inp = $<HTMLInputElement>('nTxt');
+    if (s.name === 'Texto') { inp.focus(); inp.select(); }
+    const set = (o: Record<string, unknown>) => safe(() => store.exec({ cmd: 'update', id: s.id, ...o } as never));
+    inp.onchange = () => { const t = inp.value.trim(); if (t && t !== s.name) set({ name: t }); };
+    inp.onkeydown = k => { if (k.key === 'Enter') inp.blur(); };
+    const sz = $<HTMLInputElement>('nSz');
+    sz.oninput = () => { $('nSzv').textContent = (+sz.value).toFixed(1).replace('.', ',') + ' m'; };
+    sz.onchange = () => safe(() => store.exec({ cmd: 'setRadius', id: s.id, radius: +sz.value }));
+    el.querySelectorAll<HTMLElement>('#nCol [data-c]').forEach(b => (b.onclick = () => set({ color: b.dataset.c })));
+    el.querySelectorAll<HTMLElement>('#nRot [data-r]').forEach(b => (b.onclick = () => set({ rotation: +b.dataset.r! })));
+    $('nDel').onclick = () => safe(() => deleteSelection(store));
+  };
   const renderSculpt = () => {
     const el = $('props'), b = store.brush, has = terrains().length > 0;
     el.innerHTML = `<h3>Esculpir terreno</h3>
@@ -455,6 +491,8 @@ export function mountApp(root: HTMLElement, store: Store) {
     { name: 'Varanda', material: 'stone', color: '#a29b8f' }, { name: 'Garagem', material: 'concrete', color: '#9a9a96' },
   ];
   let stairDir = 0;
+  const ROOF_STYLES = [['gable', 'Duas águas'], ['hip', 'Quatro águas'], ['shed', 'Uma água'], ['flat', 'Plano (platibanda)']] as const;
+  const onTerrain = (list: Shape[]) => !list.some(x => x.terrain || x.note) && list.length > 0 && store.scene.shapes.some(t => t.terrain && t.level === list[0].level && list.some(x => { const b = bounds([x])!, tb = bounds([t])!; return b.minX < tb.maxX && b.maxX > tb.minX && b.minY < tb.maxY && b.maxY > tb.minY; }));
   const hasRooms = () => store.scene.shapes.some(s => s.room && s.level === store.level.id);
   const levelAbove = () => { const cur = store.level; return [...store.scene.levels].filter(l => l.elevation > cur.elevation + 0.5).sort((a, b) => a.elevation - b.elevation)[0] ?? null; };
   const placeStairsUI = () => {
@@ -474,7 +512,8 @@ export function mountApp(root: HTMLElement, store: Store) {
   });
   const renderProps = () => {
     if (plan.tool === 'sculpt') return renderSculpt();
-    if (['path', 'fence', 'nature', 'style', 'water', 'slab'].includes(plan.tool)) return renderToolOpts();
+    if (['path', 'fence', 'nature', 'style', 'water', 'slab', 'roof'].includes(plan.tool) || (plan.tool === 'text' && !store.selectedShapes.some(x => x.note))) return renderToolOpts();
+    if (store.selectedShapes.length === 1 && store.selectedShapes[0].note) return renderNote(store.selectedShapes[0]);
     if (store.selectedOpening) return renderOpening();
     const el = $('props'), list = store.selectedShapes, s = list[0];
     if (!s) {
@@ -547,7 +586,8 @@ export function mountApp(root: HTMLElement, store: Store) {
         <button id="pSave" title="Guardar na biblioteca para reutilizar">${icons.save}Salvar como peça</button>
         ${list.some(x => isWall(x) && !x.terrain) ? `<button id="pRooms" title="Acha todos os cômodos fechados pelas paredes do andar e cria os pisos">Detectar cômodos</button>` : ''}
         ${list.some(x => x.closed && x.mode === 'walls' && !x.terrain) ? `<button id="pFloor" title="Piso de madeira por dentro das paredes, com nome e área do cômodo">${icons.rect}Criar piso</button>` : ''}
-        ${list.some(x => x.closed && x.mode === 'walls' && !x.terrain) && !list.some(x => x.profile === 'roof') ? `<button id="pRoof" title="Telhado de duas águas sobre as paredes, com beiral">${icons.roof}Telhado automático</button>` : ''}</div>
+        ${list.some(x => x.closed && x.mode === 'walls' && !x.terrain) && !list.some(x => x.profile === 'roof' || x.profile === 'hip') ? `<button id="pRoof" title="Telhado sobre as paredes, com beiral, no estilo escolhido na ferramenta Telhado (O)">${icons.roof}Telhado automático</button>` : ''}
+        ${onTerrain(list) ? `<button id="pFlat" title="Aplaina o chão embaixo (com rampa suave em volta) e assenta as formas nele">${icons.level}Nivelar terreno embaixo</button>` : ''}</div>
       <div class="row"><label>Repetir em série</label><div class="inl">
         <input type="number" id="rCount" min="2" max="100" value="${repeatState.count}" title="Quantidade total">
         <div class="seg" id="rDir"><button data-d="x" class="${repeatState.dir === 'x' ? 'on' : ''}" title="Para a direita">→</button><button data-d="y" class="${repeatState.dir === 'y' ? 'on' : ''}" title="Para baixo">↓</button></div>
@@ -637,7 +677,9 @@ export function mountApp(root: HTMLElement, store: Store) {
     const pRooms = document.getElementById('pRooms'); if (pRooms) pRooms.onclick = detectRoomsUI;
     const pFloor = document.getElementById('pFloor');
     if (pFloor) pFloor.onclick = () => safe(() => { store.exec({ cmd: 'floor', ids }); toast('Piso criado · troque o material no painel (cerâmica, pedra...)'); });
-    if (pRoof) pRoof.onclick = () => safe(() => { store.exec({ cmd: 'roof', ids }); toast('Telhado criado · ajuste altura e material no painel'); });
+    if (pRoof) pRoof.onclick = () => safe(() => { const o = store.tools.roof; store.exec({ cmd: 'roof', ids, style: o.style, slope: o.slope }); toast('Telhado criado · ajuste altura e material no painel'); });
+    const pFlat = document.getElementById('pFlat');
+    if (pFlat) pFlat.onclick = () => safe(() => { store.exec({ cmd: 'flatten', ids }); toast('Terreno nivelado embaixo · as formas assentaram nele'); });
     $('pMirX').onclick = () => safe(() => store.exec({ cmd: 'mirror', ids, axis: 'x' }));
     $('pMirY').onclick = () => safe(() => store.exec({ cmd: 'mirror', ids, axis: 'y' }));
     $('pSave').onclick = () => {

@@ -93,7 +93,7 @@ export class Viewport3D {
     const lines: { geo: THREE.BufferGeometry; m: THREE.Matrix4 }[] = [];
     const batchable = new Map<THREE.Material, THREE.Mesh[]>();
     for (const s of this.store.scene.shapes) {
-      if (!levelOf(this.store.scene, s).visible) continue;
+      if (!levelOf(this.store.scene, s).visible || s.note) continue;
       let built: ReturnType<typeof buildGeometry>;
       try { built = buildGeometry(s); } catch { continue; }
       const geo = built.geo;
